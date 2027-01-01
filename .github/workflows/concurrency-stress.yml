@@ -6,7 +6,7 @@ name: Concurrency Stress
 
 on:
   schedule:
-    - cron: "0 3 * * *" # nightly, 03:00 UTC
+    - cron: "0 3 * * *" # nightly, 03:00 UTC; skipped when nothing has changed
   workflow_dispatch:
     inputs:
       iterations:
@@ -26,8 +26,39 @@ env:
   LINEAGE_FILTER: FullyQualifiedName~StreamTransformLineageTests
 
 jobs:
+  # Skips the nightly run when the last successful one already covered this commit. Comparing against the last
+  # success, rather than looking for recent commits, means a failing commit is retried every night until it passes.
+  changes:
+    name: Check for changes
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+
+    steps:
+      - name: Compare with the last successful nightly run
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          last_sha=$(gh run list --workflow concurrency-stress.yml --event schedule --status success --limit 1 \
+            --json headSha --jq '.[0].headSha // empty')
+
+          if [ "$last_sha" = "$GITHUB_SHA" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped: $GITHUB_SHA already passed a nightly run." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   stress:
     name: Concurrency Stress
+    needs: changes
+    # !cancelled() lets a manual run proceed even though the changes job is skipped for it.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.changed == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
