@@ -150,6 +150,8 @@ if (context.NodeEnvironment.GetNodeStatus("enrich") == NodeExecutionStatus.Faile
 
 Nodes that have not finished report `NodeExecutionStatus.Pending` and are absent from `EnumerateNodeStatuses()`.
 
+When a node throws, the run marks both that node and the node that was reading from it, usually a sink, as `Failed`. To find out which one threw, use the `NodeId` property of the `NodeExecutionException` that the run throws.
+
 A few members sit directly on the context because they belong to no single concern:
 
 | Member | Type | Description |

@@ -56,7 +56,13 @@ A transform sets `NodeRestart.MaxRestarts` above zero, but its execution strateg
 
 ### NodeExecutionException
 
-An unhandled exception occurred in a node's `TransformAsync`, `ConsumeAsync`, or `OpenStream` method. Check the `InnerException` for the root cause and the `NodeId` property to identify which node failed.
+An unhandled exception occurred in a node's `TransformAsync`, `ConsumeAsync`, or `OpenStream` method. Check these properties:
+
+- `InnerException` is the root cause.
+- `NodeId` is the node that threw. Items are pulled through the pipeline by its sinks, so the stack trace also shows the nodes downstream of it.
+- `PipelineId` is the run that the node belongs to. It differs from `context.RunIdentity.PipelineId` when the node is in a sub-pipeline. For more information, see [Identify the node that failed](../extensions/composition.md#identify-the-node-that-failed).
+
+The sink that was reading from the node when it threw stops too, so both nodes have the status `NodeExecutionStatus.Failed`.
 
 **Fix:** Decide how the node should recover. Under the `Default` optimization profile, a transform already retries a transient item failure three times with exponential backoff. To retry every failure and then dead-letter the item, register a resilience policy and a dead-letter sink:
 

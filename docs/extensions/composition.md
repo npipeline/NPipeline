@@ -162,6 +162,25 @@ Sub-Pipeline Error → CompositeTransformNode → Parent Pipeline Error Handler
 
 Unhandled exceptions in a sub-pipeline propagate to the composite node in the parent, which then follows the parent's error handling strategy (resilience policy, dead-letter, etc.).
 
+### Identify the Node That Failed
+
+If a sub-pipeline's failure ends the parent run, the parent throws the sub-pipeline's `NodeExecutionException` unchanged. Its `NodeId` names a node in the sub-pipeline, and its `PipelineId` is the ID of that run of the sub-pipeline:
+
+```csharp
+try
+{
+    await runner.RunAsync<OrderPipeline>(context);
+}
+catch (NodeExecutionException ex) when (ex.PipelineId != context.RunIdentity.PipelineId)
+{
+    logger.LogError(ex, "Node {NodeId} failed in a sub-pipeline", ex.NodeId);
+}
+```
+
+If the composite node retried the item and ran out of attempts, `NodeId` names the composite node instead, because its retries are what ended the run. The sub-pipeline's `NodeExecutionException` is further down the `InnerException` chain.
+
+In the parent run, the composite node has the status `NodeExecutionStatus.Failed` in both cases. For dead-lettered items, see [The DeadLetterEnvelope](../error-handling/dead-letter-queues.md#the-deadletterenvelope).
+
 ### How Resilience Applies to Composite Nodes
 
 A composite node is a transform node that runs a complete sub-pipeline for each input item. Resilience works at two separate levels:

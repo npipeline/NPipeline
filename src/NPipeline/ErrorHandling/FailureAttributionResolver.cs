@@ -3,9 +3,12 @@ using NPipeline.Pipeline;
 namespace NPipeline.ErrorHandling;
 
 /// <summary>
-///     Resolves failure attribution by inspecting the exception chain for <see cref="NodeExecutionException" />
-///     to determine the true origin of a failure versus the node making the error handling decision.
+///     Tells the node a failure came from apart from the node deciding what to do about it.
 /// </summary>
+/// <remarks>
+///     They differ when a composite node's sub-pipeline fails: the failure comes from a node of the sub-pipeline, which the
+///     innermost <see cref="NodeExecutionException" /> in the chain names, and the decision is the composite's.
+/// </remarks>
 public static class FailureAttributionResolver
 {
     /// <summary>
@@ -24,12 +27,13 @@ public static class FailureAttributionResolver
         int retryCount,
         Guid? correlationId = null)
     {
-        var originNodeId = ExtractOriginNodeId(exception) ?? decisionNodeId;
+        var nodeFailure = FindInnermostNodeFailure(exception);
+        var originNodeId = nodeFailure?.NodeId ?? context.NodeEnvironment.FailureOrigins.Find(exception) ?? decisionNodeId;
 
         return new NodeFailureAttribution(
             originNodeId,
             decisionNodeId,
-            context.RunIdentity.PipelineId,
+            nodeFailure?.PipelineId ?? context.RunIdentity.PipelineId,
             context.RunIdentity.PipelineId,
             context.RunIdentity.RunId == Guid.Empty
                 ? null
@@ -38,20 +42,16 @@ public static class FailureAttributionResolver
             retryCount);
     }
 
-    /// <summary>
-    ///     Walks the exception chain (including inner exceptions) to find the first
-    ///     <see cref="NodeExecutionException" /> and extract its <see cref="NodeExecutionException.NodeId" />.
-    /// </summary>
-    private static string? ExtractOriginNodeId(Exception? exception)
+    private static NodeExecutionException? FindInnermostNodeFailure(Exception exception)
     {
-        while (exception is not null)
-        {
-            if (exception is NodeExecutionException nodeEx)
-                return nodeEx.NodeId;
+        NodeExecutionException? innermost = null;
 
-            exception = exception.InnerException;
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is NodeExecutionException nodeFailure)
+                innermost = nodeFailure;
         }
 
-        return null;
+        return innermost;
     }
 }

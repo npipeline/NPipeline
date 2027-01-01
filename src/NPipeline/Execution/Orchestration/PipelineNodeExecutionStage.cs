@@ -200,10 +200,17 @@ internal sealed class PipelineNodeExecutionStage(
         }
         catch (Exception ex)
         {
+            // The node that threw may be one this node was reading from. That one was marked completed when it returned its
+            // output, before any item went through it. A cancellation of the run is nobody's failure.
+            var failedNodeId = ex is OperationCanceledException && context.CancellationToken.IsCancellationRequested
+                ? nodeDef.Id
+                : context.NodeEnvironment.FailureOrigins.Find(ex) ?? nodeDef.Id;
+
             context.NodeEnvironment.SetNodeStatus(nodeDef.Id, NodeExecutionStatus.Failed);
+            context.NodeEnvironment.SetNodeStatus(failedNodeId, NodeExecutionStatus.Failed);
             var failedEvent = observabilitySurface.CompleteNodeFailure(context, nodeScope, ex);
             await persistenceService.TryPersistAfterNode(context, failedEvent).ConfigureAwait(false);
-            HandleNodeExecutionException(nodeDef, context, ex);
+            HandleNodeExecutionException(failedNodeId, context, ex);
         }
     }
 
@@ -366,23 +373,23 @@ internal sealed class PipelineNodeExecutionStage(
         }
     }
 
-    private static void HandleNodeExecutionException(NodeDefinition nodeDef, PipelineContext context, Exception ex)
+    private static void HandleNodeExecutionException(string failedNodeId, PipelineContext context, Exception ex)
     {
         var logger = context.Observability.LoggerFactory.CreateLogger(nameof(PipelineRunner));
-        PipelineRunnerLogMessages.NodeFailed(logger, nodeDef.Id, ex.GetType().Name, ex.Message);
+        PipelineRunnerLogMessages.NodeFailed(logger, failedNodeId, ex.GetType().Name, ex.Message);
 
         // A cancellation of this run is preserved raw. A foreign OperationCanceledException, such as a client
         // timeout, is wrapped like any other failure so it names its node.
         if (ex is OperationCanceledException && context.CancellationToken.IsCancellationRequested)
         {
-            PipelineRunnerLogMessages.PreservingCancellationException(logger, nodeDef.Id);
+            PipelineRunnerLogMessages.PreservingCancellationException(logger, failedNodeId);
             ExceptionDispatchInfo.Capture(ex).Throw();
         }
 
         if (ex is not PipelineException)
         {
-            PipelineRunnerLogMessages.WrappingException(logger, ex.GetType().Name, nodeDef.Id);
-            throw new PipelineExecutionException(ErrorMessages.PipelineExecutionFailedAtNode(nodeDef.Id, ex), ex);
+            PipelineRunnerLogMessages.WrappingException(logger, ex.GetType().Name, failedNodeId);
+            throw new PipelineExecutionException(ErrorMessages.PipelineExecutionFailedAtNode(failedNodeId, ex), ex);
         }
 
         ExceptionDispatchInfo.Capture(ex).Throw();

@@ -20,6 +20,7 @@ internal sealed class CountingConditionalMulticastDataStream<T> : IForwardOnlyDa
     private readonly Dictionary<Edge, int> _edgeToChannel;
     private readonly ILogger _logger;
     private readonly Dictionary<string, int[]> _namedOutputChannels;
+    private readonly Action<Exception>? _onFailure;
     private readonly int[]? _otherwiseChannels;
     private readonly RouteOptions<T> _options;
     private readonly bool[] _queuedScratch;
@@ -36,7 +37,8 @@ internal sealed class CountingConditionalMulticastDataStream<T> : IForwardOnlyDa
         int? perSubscriberBuffer,
         RouteOptions<T> options,
         BranchMetrics metrics,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        Action<Exception>? onFailure = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(counter);
@@ -48,6 +50,7 @@ internal sealed class CountingConditionalMulticastDataStream<T> : IForwardOnlyDa
         _counter = counter;
         _options = options;
         _logger = logger ?? NullLogger.Instance;
+        _onFailure = onFailure;
         Metrics = metrics;
 
         _channels = new MulticastChannels<T>(this, StreamName, subscriberEdges.Count, perSubscriberBuffer, metrics);
@@ -285,6 +288,7 @@ internal sealed class CountingConditionalMulticastDataStream<T> : IForwardOnlyDa
         }
         catch (Exception ex)
         {
+            _onFailure?.Invoke(ex);
             _channels.CompleteAll(ex);
             Metrics.MarkFault();
         }

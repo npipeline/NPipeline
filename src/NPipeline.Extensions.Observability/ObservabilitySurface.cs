@@ -233,7 +233,12 @@ public sealed class ObservabilitySurface : IObservabilitySurface
     public NodeExecutionCompleted CompleteNodeFailure(PipelineContext context, NodeObservationScope scope, Exception ex)
     {
         var logger = context.Observability.LoggerFactory.CreateLogger(nameof(ObservabilitySurface));
-        ObservabilitySurfaceLogMessages.NodeFailed(logger, ex, scope.NodeId);
+
+        if (context.NodeEnvironment.FailureOrigins.Find(ex) is { } failedNodeId && failedNodeId != scope.NodeId)
+            ObservabilitySurfaceLogMessages.NodeStoppedByUpstreamFailure(logger, ex, scope.NodeId, failedNodeId);
+        else
+            ObservabilitySurfaceLogMessages.NodeFailed(logger, ex, scope.NodeId);
+
         var duration = Stopwatch.GetElapsedTime(scope.StartTimestamp);
         var completed = new NodeExecutionCompleted(scope.NodeId, scope.NodeType, duration, false, ex, scope.PipelineId, scope.PipelineName);
 

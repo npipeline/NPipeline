@@ -32,6 +32,10 @@ public abstract class PipelineException : Exception
 ///     Exception thrown when a node encounters an error during execution.
 ///     See <see href="~/docs/reference/api/exceptions.md#nodeexecutionexception" /> for detailed documentation.
 /// </summary>
+/// <remarks>
+///     When the failing node runs in a sub-pipeline, the parent run throws the sub-pipeline's exception as it is, so
+///     <see cref="NodeId" /> names a node of the sub-pipeline and <see cref="PipelineId" /> tells the two apart.
+/// </remarks>
 public sealed class NodeExecutionException : PipelineException
 {
     /// <summary>
@@ -60,9 +64,15 @@ public sealed class NodeExecutionException : PipelineException
     }
 
     /// <summary>
-    ///     Gets the ID of the node that failed.
+    ///     Gets the ID of the node that failed: the one that threw, not the sink that was reading from it at the time.
     /// </summary>
     public string NodeId { get; }
+
+    /// <summary>
+    ///     Gets the <see cref="Pipeline.PipelineRunIdentityContext.PipelineId" /> of the run the node belongs to, or
+    ///     <see langword="null" /> when the exception was not raised by a run.
+    /// </summary>
+    public Guid? PipelineId { get; init; }
 
     /// <summary>
     ///     Gets the error code associated with this exception.

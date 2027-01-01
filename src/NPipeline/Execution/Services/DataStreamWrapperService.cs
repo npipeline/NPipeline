@@ -4,6 +4,7 @@ using NPipeline.DataFlow;
 using NPipeline.DataFlow.Branching;
 using NPipeline.DataFlow.DataStreams;
 using NPipeline.DataFlow.Routing;
+using NPipeline.ErrorHandling;
 using NPipeline.Execution.Annotations;
 using NPipeline.Graph;
 using NPipeline.Pipeline;
@@ -14,6 +15,10 @@ namespace NPipeline.Execution.Services;
 ///     Provides wrapping that combines counting and multicasting in a single operation.
 ///     This eliminates one layer of DataStream wrapping compared to wrapping counting and multicasting separately.
 /// </summary>
+/// <remarks>
+///     Every node's output passes through here, so the wrapper is also where a failure is recorded as having come from the
+///     node. See <see cref="FailureOrigins" />.
+/// </remarks>
 public sealed class DataStreamWrapperService
 {
     // Cache of per-T multicast wrappers (single reflection on miss, zero reflection on hot path).
@@ -44,11 +49,13 @@ public sealed class DataStreamWrapperService
         var dataType = pipe.GetDataType();
 
         var wrapper = WrapperCache.GetOrAdd(dataType, static t => IOptimizedWrapper.Create(t));
+        var origins = context.NodeEnvironment.FailureOrigins;
+        Action<Exception> onFailure = ex => origins.Record(ex, nodeId);
 
         if (!useConditionalRouting && branchCount <= 1)
         {
             // No branching needed - use simple counting passthrough
-            return wrapper.WrapPassthrough(pipe, counter);
+            return wrapper.WrapPassthrough(pipe, counter, onFailure);
         }
 
         // Branching or conditional routing needed - use combined counting + multicast wrappers
@@ -59,9 +66,9 @@ public sealed class DataStreamWrapperService
         var logger = context.Observability.LoggerFactory.CreateLogger("CountingMulticastDataStream");
 
         if (useConditionalRouting)
-            return wrapper.WrapConditionalMulticast(pipe, counter, outgoingEdges, options, routeOptions!, metrics, logger);
+            return wrapper.WrapConditionalMulticast(pipe, counter, outgoingEdges, options, routeOptions!, metrics, logger, onFailure);
 
-        return wrapper.WrapMulticast(pipe, counter, branchCount, options, metrics, outgoingEdges, logger);
+        return wrapper.WrapMulticast(pipe, counter, branchCount, options, metrics, outgoingEdges, logger, onFailure);
     }
 
     private static BranchOptions? GetBranchOptions(PipelineGraph graph, string nodeId) =>
@@ -81,7 +88,7 @@ public sealed class DataStreamWrapperService
     // Internal wrapper abstraction avoids per-call reflection.
     private interface IOptimizedWrapper
     {
-        IDataStream WrapPassthrough(IDataStream pipe, StatsCounter counter);
+        IDataStream WrapPassthrough(IDataStream pipe, StatsCounter counter, Action<Exception> onFailure);
 
         IDataStream WrapMulticast(
             IDataStream pipe,
@@ -90,7 +97,8 @@ public sealed class DataStreamWrapperService
             BranchOptions? options,
             BranchMetrics metrics,
             IReadOnlyList<Edge> outgoingEdges,
-            ILogger logger);
+            ILogger logger,
+            Action<Exception> onFailure);
 
         IDataStream WrapConditionalMulticast(
             IDataStream pipe,
@@ -99,7 +107,8 @@ public sealed class DataStreamWrapperService
             BranchOptions? options,
             object routeOptions,
             BranchMetrics metrics,
-            ILogger logger);
+            ILogger logger,
+            Action<Exception> onFailure);
 
         static IOptimizedWrapper Create(Type t)
         {
@@ -110,10 +119,10 @@ public sealed class DataStreamWrapperService
 
     private sealed class OptimizedWrapper<T> : IOptimizedWrapper
     {
-        public IDataStream WrapPassthrough(IDataStream pipe, StatsCounter counter)
+        public IDataStream WrapPassthrough(IDataStream pipe, StatsCounter counter, Action<Exception> onFailure)
         {
             var typed = (IDataStream<T>)pipe;
-            return new CountingPassthroughDataStream<T>(typed, counter);
+            return new CountingPassthroughDataStream<T>(typed, counter, onFailure);
         }
 
         public IDataStream WrapMulticast(
@@ -123,10 +132,12 @@ public sealed class DataStreamWrapperService
             BranchOptions? options,
             BranchMetrics metrics,
             IReadOnlyList<Edge> outgoingEdges,
-            ILogger logger)
+            ILogger logger,
+            Action<Exception> onFailure)
         {
             var typed = (IDataStream<T>)pipe;
-            return new CountingMulticastDataStream<T>(typed, counter, subscribers, options?.PerSubscriberBufferCapacity, metrics, outgoingEdges, logger);
+            return new CountingMulticastDataStream<T>(typed, counter, subscribers, options?.PerSubscriberBufferCapacity, metrics, outgoingEdges, logger,
+                onFailure);
         }
 
         public IDataStream WrapConditionalMulticast(
@@ -136,7 +147,8 @@ public sealed class DataStreamWrapperService
             BranchOptions? options,
             object routeOptions,
             BranchMetrics metrics,
-            ILogger logger)
+            ILogger logger,
+            Action<Exception> onFailure)
         {
             var typed = (IDataStream<T>)pipe;
 
@@ -157,7 +169,8 @@ public sealed class DataStreamWrapperService
                 options?.PerSubscriberBufferCapacity,
                 typedRouteOptions,
                 metrics,
-                logger);
+                logger,
+                onFailure);
         }
     }
 }

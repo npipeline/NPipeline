@@ -10,14 +10,19 @@ internal sealed class CountingPassthroughDataStream<T> : IForwardOnlyDataStream<
 {
     private readonly StatsCounter _counter;
     private readonly IDataStream<T> _inner;
+    private readonly Action<Exception>? _onFailure;
     private bool _disposed;
 
-    public CountingPassthroughDataStream(IDataStream<T> inner, StatsCounter counter)
+    /// <param name="inner">The node's output.</param>
+    /// <param name="counter">Counts the items read.</param>
+    /// <param name="onFailure">Called with an exception that reading or releasing the output throws, before it propagates.</param>
+    public CountingPassthroughDataStream(IDataStream<T> inner, StatsCounter counter, Action<Exception>? onFailure = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentNullException.ThrowIfNull(counter);
         _inner = inner;
         _counter = counter;
+        _onFailure = onFailure;
     }
 
     public string StreamName => $"Counted_{_inner.StreamName}";
@@ -51,13 +56,7 @@ internal sealed class CountingPassthroughDataStream<T> : IForwardOnlyDataStream<
 
     private async IAsyncEnumerable<T> EnumerateWithCounting([EnumeratorCancellation] CancellationToken cancellationToken)
     {
-#pragma warning disable CA2007
-
-        // CA2007 false positive: the enumerator comes from a ConfigureAwait(false) sequence, so its
-        // MoveNextAsync and DisposeAsync already return configured awaitables - the analyzer only
-        // recognises ConfigureAwait applied directly to the await using expression.
-        await using var enumerator = _inner.WithCancellation(cancellationToken).ConfigureAwait(false).GetAsyncEnumerator();
-#pragma warning restore CA2007
+        IAsyncEnumerator<T>? enumerator = null;
 
         // Counted locally and folded into the shared counter once, so the per-item path carries no
         // atomic and parallel nodes do not contend for the counter's cache line.
@@ -67,8 +66,18 @@ internal sealed class CountingPassthroughDataStream<T> : IForwardOnlyDataStream<
         {
             while (true)
             {
-                if (!await enumerator.MoveNextAsync())
-                    break;
+                try
+                {
+                    enumerator ??= _inner.GetAsyncEnumerator(cancellationToken);
+
+                    if (!await enumerator.MoveNextAsync().ConfigureAwait(false))
+                        break;
+                }
+                catch (Exception ex)
+                {
+                    _onFailure?.Invoke(ex);
+                    throw;
+                }
 
                 counted++;
                 yield return enumerator.Current;
@@ -78,6 +87,22 @@ internal sealed class CountingPassthroughDataStream<T> : IForwardOnlyDataStream<
         {
             // Runs on normal completion, on an abandoned enumeration and on a thrown exception.
             _counter.Add(counted);
+
+            if (enumerator is not null)
+                await ReleaseAsync(enumerator).ConfigureAwait(false);
+        }
+    }
+
+    private async ValueTask ReleaseAsync(IAsyncEnumerator<T> enumerator)
+    {
+        try
+        {
+            await enumerator.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _onFailure?.Invoke(ex);
+            throw;
         }
     }
 }

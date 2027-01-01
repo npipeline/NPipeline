@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using NPipeline.ErrorHandling;
 using NPipeline.Execution;
 using NPipeline.Nodes;
 
@@ -20,6 +21,11 @@ public sealed class PipelineNodeEnvironmentContext
     ///     Registry for node execution annotations, observability scopes, and runtime annotations.
     /// </summary>
     public NodeExecutionScopeRegistry NodeExecutionScopeRegistry { get; } = new();
+
+    /// <summary>
+    ///     Which node each failure of this run came from.
+    /// </summary>
+    internal FailureOrigins FailureOrigins { get; } = new();
 
     /// <summary>
     ///     Optional preconfigured node instances to seed graph construction.
@@ -126,6 +132,10 @@ public sealed class PipelineNodeEnvironmentContext
     ///     <see cref="NodeExecutionStatus.Pending" /> until the node finishes, then
     ///     <see cref="NodeExecutionStatus.Completed" /> or <see cref="NodeExecutionStatus.Failed" />.
     /// </returns>
+    /// <remarks>
+    ///     When a run fails, both the node that threw and the node that was reading from it, usually a sink, are
+    ///     <see cref="NodeExecutionStatus.Failed" />. <see cref="NodeExecutionException.NodeId" /> tells which one threw.
+    /// </remarks>
     public NodeExecutionStatus GetNodeStatus(string nodeId)
     {
         ArgumentException.ThrowIfNullOrEmpty(nodeId);

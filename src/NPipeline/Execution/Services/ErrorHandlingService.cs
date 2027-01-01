@@ -110,15 +110,8 @@ public sealed class ErrorHandlingService : IErrorHandlingService
         }
         catch (Exception ex)
         {
-            // A retry-exhausted failure, here or from an upstream node whose stream this node was reading, names the
-            // node and attempts it belongs to, so it is reported as the cause.
-            for (var current = ex; current is not null; current = current.InnerException)
-            {
-                if (current is RetryExhaustedException)
-                    throw new NodeExecutionException(nodeDef.Id, current.Message, current);
-            }
-
-            throw new NodeExecutionException(nodeDef.Id, ex.Message, ex);
+            var cause = FindRetryExhausted(ex) ?? ex;
+            throw NodeFailed(context, nodeDef.Id, ex, cause.Message, cause);
         }
     }
 
@@ -193,13 +186,13 @@ public sealed class ErrorHandlingService : IErrorHandlingService
                 if (attempt > 1 && !(failure is OperationCanceledException && cancellationToken.IsCancellationRequested))
                     ResilienceRuntime.ReportRetryExhausted(context, nodeDefinition.Id, RetryKind.NodeRetry, attempt, failure);
 
-                ThrowFinalFailure(nodeDefinition.Id, failure, attempt, cancellationToken);
+                ThrowFinalFailure(context, nodeDefinition.Id, failure, attempt, cancellationToken);
             }
 
             var ceiling = ResilienceRuntime.RepeatCeiling(options.NodeRetry.MaxRetries);
 
             if (attempt > ceiling)
-                throw new NodeExecutionException(nodeDefinition.Id, failure.Message,
+                throw NodeFailed(context, nodeDefinition.Id, failure, failure.Message,
                     ResilienceRuntime.RepeatCeilingExceeded(policy, nodeDefinition.Id, decision, ceiling, failure));
 
             ResilienceRuntime.ReportRetry(context, nodeDefinition.Id, RetryKind.NodeRetry, attempt, failure);
@@ -220,12 +213,13 @@ public sealed class ErrorHandlingService : IErrorHandlingService
     /// <summary>
     ///     Throws the failure the node ends with once the policy stops retrying it.
     /// </summary>
+    /// <param name="context">The run's context.</param>
     /// <param name="nodeId">The node id.</param>
     /// <param name="failure">The last failure.</param>
     /// <param name="attempts">How many times the node was executed.</param>
     /// <param name="cancellationToken">The run's token, which tells a real cancellation from a foreign one.</param>
     [DoesNotReturn]
-    private static void ThrowFinalFailure(string nodeId, Exception failure, int attempts, CancellationToken cancellationToken)
+    private static void ThrowFinalFailure(PipelineContext context, string nodeId, Exception failure, int attempts, CancellationToken cancellationToken)
     {
         // Only a cancellation of this run is rethrown raw. A TaskCanceledException from a client timeout is a
         // failure like any other, so it is wrapped and names its node.
@@ -236,17 +230,46 @@ public sealed class ErrorHandlingService : IErrorHandlingService
         if (attempts == 1 && failure is PipelineException)
             ExceptionDispatchInfo.Throw(failure);
 
-        // A retry-exhausted failure from an inner layer already names its node and attempts.
-        for (var current = failure; current is not null; current = current.InnerException)
-        {
-            if (current is RetryExhaustedException)
-                throw new NodeExecutionException(nodeId, current.Message, current);
-        }
+        if (FindRetryExhausted(failure) is { } innerExhausted)
+            throw NodeFailed(context, nodeId, failure, innerExhausted.Message, innerExhausted);
 
         if (attempts == 1)
-            throw new NodeExecutionException(nodeId, failure.Message, failure);
+            throw NodeFailed(context, nodeId, failure, failure.Message, failure);
 
         var exhausted = new RetryExhaustedException(nodeId, attempts, failure);
-        throw new NodeExecutionException(nodeId, exhausted.Message, exhausted);
+        throw NodeFailed(context, nodeId, failure, exhausted.Message, exhausted);
+    }
+
+    /// <summary>
+    ///     Finds the retry-exhausted failure in an exception chain. It already names its node and attempts, so it is
+    ///     reported as the cause in place of whatever wraps it.
+    /// </summary>
+    /// <remarks>
+    ///     The search ends at a <see cref="NodeExecutionException" />, which is a sub-pipeline's complete report. Reaching
+    ///     into it would drop the failure of the node in this pipeline, and the sub-pipeline's node with it.
+    /// </remarks>
+    private static RetryExhaustedException? FindRetryExhausted(Exception failure)
+    {
+        for (var current = failure; current is not null and not NodeExecutionException; current = current.InnerException)
+        {
+            if (current is RetryExhaustedException exhausted)
+                return exhausted;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     Builds the exception a run fails with. It names the node <paramref name="failure" /> came from, which is not
+    ///     <paramref name="executingNodeId" /> when that node was only reading from the one that failed.
+    /// </summary>
+    private static NodeExecutionException NodeFailed(PipelineContext context, string executingNodeId, Exception failure, string message, Exception cause)
+    {
+        var origins = context.NodeEnvironment.FailureOrigins;
+        var nodeId = origins.Find(failure) ?? executingNodeId;
+        var exception = new NodeExecutionException(nodeId, message, cause) { PipelineId = context.RunIdentity.PipelineId };
+
+        origins.Record(exception, nodeId);
+        return exception;
     }
 }

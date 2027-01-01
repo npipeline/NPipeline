@@ -203,5 +203,6 @@ internal sealed class PipelineExecutionOrchestrator : IPipelineExecutionOrchestr
         context.Lineage.ResetOutcomes();
         execution.ResetResilienceOptions();
         nodeEnvironment.NodeExecutionScopeRegistry.Clear();
+        nodeEnvironment.FailureOrigins.Clear();
     }
 }

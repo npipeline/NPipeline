@@ -54,6 +54,11 @@ public sealed record NodeFailureAttribution(
 );
 ```
 
+The origin and the decision are usually the same node. They differ when a [composite node](../extensions/composition.md) dead-letters an item because its sub-pipeline failed:
+
+- `OriginNodeId` and `OriginPipelineId` identify the node in the sub-pipeline that threw, and that run of the sub-pipeline. If sub-pipelines are nested, they identify the innermost one.
+- `DecisionNodeId` and `DecisionPipelineId` identify the composite node and the pipeline that contains it.
+
 ## The IDeadLetterSink Interface
 
 Implement `IDeadLetterSink` to control where dead-lettered items go:

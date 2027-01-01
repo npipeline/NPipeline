@@ -20,6 +20,7 @@ internal sealed class CountingMulticastDataStream<T> : IForwardOnlyDataStream<T>
     private readonly CancellationTokenSource _cts = new();
     private readonly Dictionary<Edge, int>? _edgeToChannel;
     private readonly ILogger _logger;
+    private readonly Action<Exception>? _onFailure;
     private readonly Task _pumpTask;
     private readonly IDataStream<T> _source;
     private int _disposedFlag;
@@ -32,7 +33,8 @@ internal sealed class CountingMulticastDataStream<T> : IForwardOnlyDataStream<T>
         int? perSubscriberBuffer,
         BranchMetrics metrics,
         IReadOnlyList<Edge>? subscriberEdges = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        Action<Exception>? onFailure = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(counter);
@@ -41,6 +43,7 @@ internal sealed class CountingMulticastDataStream<T> : IForwardOnlyDataStream<T>
         _source = source;
         _counter = counter;
         _logger = logger ?? NullLogger.Instance;
+        _onFailure = onFailure;
         Metrics = metrics;
         _channels = new MulticastChannels<T>(this, StreamName, subscriberCount, perSubscriberBuffer, metrics);
 
@@ -179,6 +182,7 @@ internal sealed class CountingMulticastDataStream<T> : IForwardOnlyDataStream<T>
         }
         catch (Exception ex)
         {
+            _onFailure?.Invoke(ex);
             _channels.CompleteAll(ex);
             Metrics.MarkFault();
         }

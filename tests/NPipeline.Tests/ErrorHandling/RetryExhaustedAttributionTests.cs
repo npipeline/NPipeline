@@ -11,8 +11,8 @@ namespace NPipeline.Tests.ErrorHandling;
 
 /// <summary>
 ///     A node that exhausted its retries is reported by the <see cref="RetryExhaustedException" /> it throws, which names
-///     the node and its attempts. The node reading the failed stream reports that exception as its cause. There is no
-///     hand-off slot on the context any more: it used to attribute one node's root cause to a later node's failure.
+///     the node and its attempts. The failure the run ends with has that exception as its cause. There is no hand-off slot
+///     on the context any more: it used to attribute one node's root cause to a later node's failure.
 /// </summary>
 public sealed class RetryExhaustedAttributionTests
 {

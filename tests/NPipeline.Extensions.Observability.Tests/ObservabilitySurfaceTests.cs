@@ -5,6 +5,7 @@ using NPipeline.Configuration;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.Branching;
 using NPipeline.DataFlow.DataStreams;
+using NPipeline.ErrorHandling;
 using NPipeline.Execution;
 using NPipeline.Execution.Annotations;
 using NPipeline.Extensions.DependencyInjection;
@@ -101,6 +102,30 @@ public sealed class ObservabilitySurfaceTests
 
         Assert.Equal([1], received);
         Assert.Equal("Disk failure during init", Assert.IsType<IOException>(Assert.Single(errors.Exceptions)).Message);
+    }
+
+    /// <summary>
+    ///     Outputs are lazy, so the transform's exception ends the sink that reads it, and the sink is the node that completes.
+    /// </summary>
+    [Fact]
+    public async Task ANodeStoppedByAnUpstreamFailure_IsLoggedWithTheNodeThatFailed()
+    {
+        var errors = new ErrorLog();
+
+        await using var provider = new ServiceCollection()
+            .AddLogging(logging => logging.AddProvider(errors))
+            .AddNPipeline()
+            .AddNPipelineObservability()
+            .BuildServiceProvider();
+
+        await using var scope = provider.CreateAsyncScope();
+        await using var context = scope.ServiceProvider.CreatePipelineContext();
+
+        _ = await Assert.ThrowsAsync<NodeExecutionException>(() =>
+            scope.ServiceProvider.GetRequiredService<IPipelineRunner>().RunAsync(new FailingTransform(), context));
+
+        Assert.Contains("Node sink stopped because upstream node transform failed", errors.Messages);
+        Assert.DoesNotContain(errors.Messages, message => message.StartsWith("Node sink failed", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -310,6 +335,16 @@ public sealed class ObservabilitySurfaceTests
         }
     }
 
+    private sealed class FailingTransform : IPipelineDefinition
+    {
+        public void Define(PipelineBuilder builder, PipelineContext context)
+        {
+            var source = builder.AddSource<int>(() => [1], "source");
+            var transform = builder.AddTransform<int, int>(_ => throw new FormatException(), "transform");
+            _ = builder.Connect(source, transform).Connect(transform, builder.AddSink<int>(_ => { }, "sink"));
+        }
+    }
+
     private sealed class ThrowingObserver(string callback) : IExecutionObserver
     {
         public int Thrown { get; private set; }
@@ -346,14 +381,19 @@ public sealed class ObservabilitySurfaceTests
     {
         public List<Exception?> Exceptions { get; } = [];
 
+        public List<string> Messages { get; } = [];
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            if (IsEnabled(logLevel))
-                Exceptions.Add(exception);
+            if (!IsEnabled(logLevel))
+                return;
+
+            Exceptions.Add(exception);
+            Messages.Add(formatter(state, exception));
         }
 
         public ILogger CreateLogger(string categoryName) => this;

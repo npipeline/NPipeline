@@ -60,6 +60,9 @@ internal static partial class ObservabilitySurfaceLogMessages
         + "will be recorded. Run the pipeline with serviceProvider.RunPipelineAsync(), or create its context with "
         + "serviceProvider.CreatePipelineContext() or IObservablePipelineContextFactory, instead of new PipelineContext().")]
     public static partial void ObservabilityCollectorMissing(ILogger logger, string pipelineName);
+
+    [LoggerMessage(11, LogLevel.Error, "Node {NodeId} stopped because upstream node {FailedNodeId} failed")]
+    public static partial void NodeStoppedByUpstreamFailure(ILogger logger, Exception exception, string nodeId, string failedNodeId);
 }
 
 /// <summary>
