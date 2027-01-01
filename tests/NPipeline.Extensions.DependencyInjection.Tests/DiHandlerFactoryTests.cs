@@ -5,6 +5,7 @@ using NPipeline.Lineage;
 using NPipeline.Observability;
 using NPipeline.Observability.Metrics;
 using NPipeline.Pipeline;
+using NPipeline.Reliability;
 
 namespace NPipeline.Extensions.DependencyInjection.Tests;
 
@@ -68,6 +69,33 @@ public sealed class DiHandlerFactoryTests
         var act = () => factory.CreateDeadLetterSink(typeof(SinkWithADependency));
 
         act.Should().Throw<InvalidOperationException>().WithMessage($"*{nameof(SinkDependency)}*");
+    }
+
+    [Fact]
+    public void CallerOwnsCreatedInstance_ForAPolicy_IsFalseOnlyWhenTheContainerResolvedIt()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<DisposablePolicy>();
+        var registered = new DiHandlerFactory(services.BuildServiceProvider());
+        var unregistered = new DiHandlerFactory(new ServiceCollection().BuildServiceProvider());
+
+        var resolved = registered.CreateResiliencePolicy(typeof(DisposablePolicy));
+        var constructed = unregistered.CreateResiliencePolicy(typeof(DisposablePolicy));
+
+        registered.CallerOwnsCreatedInstance(resolved!).Should().BeFalse("the container tracks the instance it resolved");
+        unregistered.CallerOwnsCreatedInstance(constructed!).Should().BeTrue("the factory constructed the instance itself");
+    }
+
+    [Theory]
+    [InlineData(typeof(string), "does not implement")]
+    [InlineData(typeof(PolicyWithADependency), nameof(SinkDependency))]
+    public void CreateResiliencePolicy_WhenThePolicyCannotBeCreated_ThrowsTheReason(Type policyType, string reason)
+    {
+        var factory = new DiHandlerFactory(new ServiceCollection().BuildServiceProvider());
+
+        var act = () => factory.CreateResiliencePolicy(policyType);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{reason}*");
     }
 
     [Theory]
@@ -188,6 +216,18 @@ public sealed class DiHandlerFactoryTests
         public Task RecordAsync(PipelineLineageReport report, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task RecordAsync(LineageRecord record, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class DisposablePolicy : ResiliencePolicyBase, IDisposable
+    {
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class PolicyWithADependency(SinkDependency dependency) : ResiliencePolicyBase
+    {
+        public override string? ToString() => dependency.ToString();
     }
 
     private sealed class SinkWithADependency(SinkDependency dependency) : IDeadLetterSink

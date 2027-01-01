@@ -170,6 +170,9 @@ builder.AddResiliencePolicy(new DeadLetterInvalidOrders());
 builder.AddResiliencePolicy<DeadLetterInvalidOrders>();
 ```
 
+Without dependency injection, the type needs a public parameterless constructor. If the policy can't be created, the run
+fails before any node starts, with an error that names the type and the cause.
+
 To give one node its own policy, pass its handle:
 
 ```csharp

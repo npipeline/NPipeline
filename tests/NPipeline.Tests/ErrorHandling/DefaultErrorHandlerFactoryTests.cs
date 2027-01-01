@@ -1,11 +1,12 @@
 using AwesomeAssertions;
 using NPipeline.ErrorHandling;
 using NPipeline.Pipeline;
+using NPipeline.Reliability;
 
 namespace NPipeline.Tests.ErrorHandling;
 
 /// <summary>
-///     Tests for <see cref="DefaultErrorHandlerFactory" /> dead-letter sink creation behavior.
+///     Tests for <see cref="DefaultErrorHandlerFactory" /> dead-letter sink and resilience policy creation behavior.
 /// </summary>
 public sealed class DefaultErrorHandlerFactoryTests
 {
@@ -41,7 +42,44 @@ public sealed class DefaultErrorHandlerFactoryTests
 
     #endregion
 
+    #region CreateResiliencePolicy Tests
+
+    [Fact]
+    public void CreateResiliencePolicy_WithValidPolicyType_ReturnsInstance()
+    {
+        _factory.CreateResiliencePolicy(typeof(TestPolicy)).Should().BeOfType<TestPolicy>();
+    }
+
+    [Theory]
+    [InlineData(typeof(bool), "does not implement")]
+    [InlineData(typeof(PolicyWithoutParameterlessConstructor), "AddResiliencePolicy, or run the pipeline through dependency injection")]
+    [InlineData(typeof(ResiliencePolicyBase), "abstract")]
+    [InlineData(typeof(ThrowingPolicyConstructor), "Rules file is missing")]
+    public void CreateResiliencePolicy_WhenThePolicyCannotBeCreated_ThrowsNamingTheTypeAndTheReason(Type policyType, string reason)
+    {
+        var act = () => _factory.CreateResiliencePolicy(policyType);
+
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain(policyType.FullName!).And.Contain(reason);
+    }
+
+    #endregion
+
     #region Test Fixtures
+
+    private sealed class TestPolicy : ResiliencePolicyBase;
+
+    private sealed class PolicyWithoutParameterlessConstructor(string rules) : ResiliencePolicyBase
+    {
+        public override string ToString() => rules;
+    }
+
+    private sealed class ThrowingPolicyConstructor : ResiliencePolicyBase
+    {
+        public ThrowingPolicyConstructor()
+        {
+            throw new IOException("Rules file is missing");
+        }
+    }
 
     private sealed class TestDeadLetterSink : IDeadLetterSink
     {

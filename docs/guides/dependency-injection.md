@@ -144,7 +144,7 @@ public class EnrichOrder : TransformNode<Order, EnrichedOrder>
 
 ## Custom Factories and Ownership
 
-The pipeline disposes what it creates, and leaves alone what a container owns. A run resolves nodes, dead-letter sinks, and lineage sinks through `INodeFactory`, `IErrorHandlerFactory`, and `ILineageFactory`, then asks each factory whether the instance it handed over belongs to the run:
+The pipeline disposes what it creates, and leaves alone what a container owns. A run resolves nodes, dead-letter sinks, resilience policies, and lineage sinks through `INodeFactory`, `IErrorHandlerFactory`, and `ILineageFactory`, then asks each factory whether the instance it handed over belongs to the run:
 
 ```csharp
 public bool IsOwnedByRun(NodeDefinition nodeDefinition, INode instance) => true;

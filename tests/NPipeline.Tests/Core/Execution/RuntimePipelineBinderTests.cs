@@ -73,9 +73,13 @@ public sealed class RuntimePipelineBinderTests
         var errorHandlerFactory = A.Fake<IErrorHandlerFactory>();
         var resolvedDeadLetterSink = A.Fake<IDeadLetterSink>();
         var decoratedDeadLetterSink = A.Fake<IDeadLetterSink>();
+        var resolvedPolicy = new TestPipelineErrorHandler();
 
         _ = A.CallTo(() => errorHandlerFactory.CreateDeadLetterSink(typeof(TestDeadLetterSink)))
             .Returns(resolvedDeadLetterSink);
+
+        _ = A.CallTo(() => errorHandlerFactory.CreateResiliencePolicy(typeof(TestPipelineErrorHandler)))
+            .Returns(resolvedPolicy);
 
         var context = new PipelineContext(new PipelineContextConfiguration(
             ErrorHandlerFactory: errorHandlerFactory));
@@ -87,7 +91,7 @@ public sealed class RuntimePipelineBinderTests
         var result = await _binder.BindAsync(graph, context);
 
         // Assert
-        _ = result.ResiliencePolicy.Should().BeOfType<TestPipelineErrorHandler>();
+        _ = result.ResiliencePolicy.Should().BeSameAs(resolvedPolicy);
         _ = result.DeadLetterSink.Should().BeSameAs(decoratedDeadLetterSink);
 
         _ = A.CallTo(() => errorHandlerFactory.CreateDeadLetterSink(typeof(TestDeadLetterSink)))
@@ -559,6 +563,33 @@ public sealed class RuntimePipelineBinderTests
     }
 
     [Fact]
+    public async Task BindAsync_ResiliencePolicyCreatedByAFactoryThatOwnsInstances_IsNotRegisteredForDisposal()
+    {
+        var graph = CreateGraph(resiliencePolicyType: typeof(DisposableResiliencePolicy));
+        var factory = new ContainerOwnedErrorHandlerFactory();
+        var context = new PipelineContext(new PipelineContextConfiguration(ErrorHandlerFactory: factory));
+
+        var result = await _binder.BindAsync(graph, context);
+
+        _ = result.ResiliencePolicy.Should().BeSameAs(factory.Policy);
+        result.RunOwnedInstances.Should().BeEmpty("the container owns created instances when the factory says so");
+    }
+
+    [Fact]
+    public async Task BindAsync_FactoryThatDoesNotCreatePolicies_FallsBackToTheParameterlessConstructor()
+    {
+        // MixedOwnershipErrorHandlerFactory stands for a factory written before CreateResiliencePolicy existed.
+        var graph = CreateGraph(resiliencePolicyType: typeof(DisposableResiliencePolicy));
+        var factory = new MixedOwnershipErrorHandlerFactory(new DisposableDeadLetterSink());
+        var context = new PipelineContext(new PipelineContextConfiguration(ErrorHandlerFactory: factory));
+
+        var result = await _binder.BindAsync(graph, context);
+
+        _ = result.ResiliencePolicy.Should().BeOfType<DisposableResiliencePolicy>();
+        result.RunOwnedInstances.Should().ContainSingle().Which.Should().BeSameAs(result.ResiliencePolicy);
+    }
+
+    [Fact]
     public async Task RunAsync_DeadLetterSinkCreatedFromType_IsDisposedWhenTheRunEnds()
     {
         // Arrange
@@ -719,9 +750,13 @@ public sealed class RuntimePipelineBinderTests
     {
         public DisposableDeadLetterSink Sink { get; } = new();
 
-        public bool CallerOwnsCreatedInstance(object instance) => !ReferenceEquals(instance, Sink);
+        public DisposableResiliencePolicy Policy { get; } = new();
+
+        public bool CallerOwnsCreatedInstance(object instance) => !ReferenceEquals(instance, Sink) && !ReferenceEquals(instance, Policy);
 
         public IDeadLetterSink? CreateDeadLetterSink(Type sinkType) => Sink;
+
+        public IResiliencePolicy? CreateResiliencePolicy(Type policyType) => Policy;
     }
 
     /// <summary>

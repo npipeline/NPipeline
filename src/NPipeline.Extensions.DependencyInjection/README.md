@@ -390,28 +390,60 @@ public class RecordFailuresPolicy : ResiliencePolicyBase
 }
 ```
 
-Register the policy, get it from the container, and pass it to the context of the run:
+Set the policy by type in the pipeline definition:
 
 ```csharp
+public class MyDataPipeline : IPipelineDefinition
+{
+    public void Define(PipelineBuilder builder, PipelineContext context)
+    {
+        var source = builder.AddSource<DataSourceNode, Input>("source");
+        var transform = builder.AddTransform<DataTransformNode, Input, Output>("transform");
+        var sink = builder.AddSink<DataSinkNode, Output>("sink");
+
+        builder.Connect(source, transform);
+        builder.Connect(transform, sink);
+
+        builder.AddResiliencePolicy<RecordFailuresPolicy>();
+    }
+}
+```
+
+Register the policy together with the services that it needs, and run the pipeline:
+
+```csharp
+var services = new ServiceCollection();
+services.AddLogging();
+services.AddScoped<IErrorRepository, ErrorRepository>();
+
 services.AddNPipeline(builder =>
 {
-    builder.AddPipeline<MyDataPipeline>()
+    builder.AddNode<DataSourceNode>()
+           .AddNode<DataTransformNode>()
+           .AddNode<DataSinkNode>()
+           .AddPipeline<MyDataPipeline>()
            .AddResiliencePolicy<RecordFailuresPolicy>(ServiceLifetime.Scoped);
 });
 
 await using var serviceProvider = services.BuildServiceProvider();
-await using var scope = serviceProvider.CreateAsyncScope();
 
-var policy = scope.ServiceProvider.GetRequiredService<RecordFailuresPolicy>();
-var runner = scope.ServiceProvider.GetRequiredService<IPipelineRunner>();
-await using var context = scope.ServiceProvider.CreatePipelineContext(
-    PipelineContextConfiguration.WithResilience(policy));
-
-await runner.RunAsync<MyDataPipeline>(context);
+await serviceProvider.RunPipelineAsync<MyDataPipeline>();
 ```
 
-A policy that the pipeline sets for itself takes precedence over the one in the context. If you set a policy by type in the pipeline definition, with
-`builder.AddResiliencePolicy<TPolicy>()`, NPipeline doesn't get it from the container, so the type needs a parameterless constructor.
+Each run gets the policy from the container. If you run the pipeline through `IPipelineRunner` yourself, create the context with `CreatePipelineContext`. With
+`new PipelineContext()`, the policy doesn't come from the container, so its type needs a parameterless constructor.
+
+The lifetime that you register determines who shares and who disposes the policy:
+
+- **Transient or scoped**: The container creates the policy for the run and disposes it when the run's scope ends.
+- **Singleton**: All runs share one policy, so it must be thread-safe if runs overlap. The container disposes it when the service provider is disposed.
+- **Not registered**: NPipeline constructs the policy with dependencies from the container, and the run disposes it.
+
+If the policy can't be created, for example because a dependency isn't registered, the run fails before any node starts, with an error that names the policy and
+the cause.
+
+To supply a policy for a pipeline that doesn't set its own, pass an instance to the context with `PipelineContextConfiguration.WithResilience(policy)`. A policy
+that the pipeline sets for itself takes precedence over the one in the context.
 
 ## License
 

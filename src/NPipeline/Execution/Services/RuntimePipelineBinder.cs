@@ -177,24 +177,13 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
         if (graph.ErrorHandling.ResiliencePolicy is not null)
             return graph.ErrorHandling.ResiliencePolicy;
 
-        if (graph.ErrorHandling.ResiliencePolicyType is null)
+        if (graph.ErrorHandling.ResiliencePolicyType is not { } policyType)
             return context.ConfiguredResiliencePolicy ?? DefaultResiliencePolicy.Instance;
 
-        if (!typeof(IResiliencePolicy).IsAssignableFrom(graph.ErrorHandling.ResiliencePolicyType))
-        {
-            throw new InvalidOperationException(
-                $"Configured resilience policy type '{graph.ErrorHandling.ResiliencePolicyType.FullName}' does not implement IResiliencePolicy.");
-        }
+        var factory = context.ErrorHandlerFactory;
 
-        if (Activator.CreateInstance(graph.ErrorHandling.ResiliencePolicyType) is IResiliencePolicy policy)
-        {
-            // The caller owns instances created from a type, so the run disposes it.
-            runOwned.Add(policy);
-            return policy;
-        }
-
-        throw new InvalidOperationException(
-            $"Unable to create resilience policy instance for type '{graph.ErrorHandling.ResiliencePolicyType.FullName}'.");
+        return CreateConfigured("resilience policy", policyType, factory, factory.CreateResiliencePolicy, factory.CallerOwnsCreatedInstance,
+            runOwned);
     }
 
     private static PipelineGraph ApplyRuntimeLineageOptionsOverride(PipelineGraph graph, PipelineContext context)
@@ -412,33 +401,33 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
             return context.DeadLetterSink;
 
         var factory = context.ErrorHandlerFactory;
-        return CreateSink("dead-letter sink", sinkType, factory, factory.CreateDeadLetterSink, factory.CallerOwnsCreatedInstance, runOwned);
+        return CreateConfigured("dead-letter sink", sinkType, factory, factory.CreateDeadLetterSink, factory.CallerOwnsCreatedInstance, runOwned);
     }
 
     /// <summary>
-    ///     Creates a sink that the pipeline configured by type. Any failure fails the run: without the sink, whatever it
-    ///     should have received would be lost silently.
+    ///     Creates a sink or policy that the pipeline configured by type. Any failure fails the run: without the sink,
+    ///     whatever it should have received would be lost silently, and without the policy, other rules would decide failures.
     /// </summary>
-    private static TSink CreateSink<TSink>(string description, Type sinkType, object factory, Func<Type, TSink?> create,
+    private static T CreateConfigured<T>(string description, Type type, object factory, Func<Type, T?> create,
         Func<object, bool> callerOwns, List<object> runOwned)
-        where TSink : class
+        where T : class
     {
-        TSink? created;
+        T? created;
 
         try
         {
-            created = create(sinkType);
+            created = create(type);
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException($"Unable to create the {description} '{sinkType.FullName}'. {ex.Message}", ex);
+            throw new InvalidOperationException($"Unable to create the {description} '{type.FullName}'. {ex.Message}", ex);
         }
 
         if (created is null)
         {
             throw new InvalidOperationException(
-                $"Unable to create the {description} '{sinkType.FullName}': {factory.GetType().Name} returned no instance. " +
-                $"Check that the type implements {typeof(TSink).Name}.");
+                $"Unable to create the {description} '{type.FullName}': {factory.GetType().Name} returned no instance. " +
+                $"Check that the type implements {typeof(T).Name}.");
         }
 
         if (callerOwns(created))
@@ -455,7 +444,7 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
 
         if (graph.Lineage.LineageSinkType is { } sinkType)
         {
-            return CreateSink("lineage sink", sinkType, lineageFactory, lineageFactory.CreateLineageSink,
+            return CreateConfigured("lineage sink", sinkType, lineageFactory, lineageFactory.CreateLineageSink,
                 lineageFactory.CallerOwnsCreatedInstance, runOwned);
         }
 
@@ -473,7 +462,7 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
 
         if (graph.Lineage.PipelineLineageSinkType is { } sinkType)
         {
-            return CreateSink("pipeline lineage sink", sinkType, lineageFactory, lineageFactory.CreatePipelineLineageSink,
+            return CreateConfigured("pipeline lineage sink", sinkType, lineageFactory, lineageFactory.CreatePipelineLineageSink,
                 lineageFactory.CallerOwnsCreatedInstance, runOwned);
         }
 
