@@ -24,12 +24,12 @@ dotnet add package NPipeline.Extensions.DependencyInjection
 ## Features
 
 - **Automatic Node Discovery**: Scan assemblies and automatically register pipeline components
-- **Service Lifetime Management**: Control the lifetime of nodes and handlers (Transient, Scoped, Singleton)
-- **Dependency Injection Support**: Inject dependencies into nodes, error handlers, and other components
+- **Service Lifetime Management**: Control the lifetime of nodes, policies, and sinks (Transient, Scoped, Singleton)
+- **Dependency Injection Support**: Inject dependencies into nodes, resilience policies, and other components
 - **Assembly Scanning**: Automatically discover and register pipeline components from specified assemblies
 - **Fluent Configuration API**: Intuitive builder pattern for configuring NPipeline services
 - **Pipeline Execution from Service Provider**: Execute pipelines directly from your DI container
-- **Error Handler Registration**: Register custom error handlers with DI support
+- **Error Handling Registration**: Register resilience policies and dead letter sinks with DI support
 - **Safe Type Loading**: Robust assembly scanning that handles reflection exceptions gracefully
 
 ## Usage
@@ -48,7 +48,7 @@ services.AddNPipeline(builder =>
     builder.AddNode<MyTransformNode>()
            .AddNode<MySourceNode>()
            .AddPipeline<MyDataProcessingPipeline>()
-           .AddErrorHandler<MyCustomErrorHandler>();
+           .AddResiliencePolicy<MyResiliencePolicy>();
 });
 
 var serviceProvider = services.BuildServiceProvider();
@@ -57,6 +57,7 @@ var serviceProvider = services.BuildServiceProvider();
 ### Assembly Scanning
 
 ```csharp
+using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using NPipeline.Extensions.DependencyInjection;
 
@@ -98,9 +99,9 @@ services.AddNPipeline(builder =>
     // Register pipelines with specific lifetimes
     builder.AddPipeline<MyPipeline>(ServiceLifetime.Scoped);
 
-    // Register error handlers with specific lifetimes
-    builder.AddErrorHandler<MyErrorHandler>(ServiceLifetime.Singleton)
-           .AddPipelineErrorHandler<MyPipelineErrorHandler>(ServiceLifetime.Transient);
+    // Register resilience policies and dead letter sinks with specific lifetimes
+    builder.AddResiliencePolicy<MyResiliencePolicy>(ServiceLifetime.Singleton)
+           .AddDeadLetterSink<MyDeadLetterSink>(ServiceLifetime.Scoped);
 });
 ```
 
@@ -150,7 +151,9 @@ await using var context = scope.ServiceProvider.CreatePipelineContext(
 await runner.RunAsync<MyDataPipeline>(context);
 ```
 
-### Error Handler Registration
+### Error Handling and Lineage Registration
+
+Register the components that handle failures and record lineage in the same way as nodes:
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
@@ -160,12 +163,9 @@ var services = new ServiceCollection();
 
 services.AddNPipeline(builder =>
 {
-    // Register node-specific error handlers
-    builder.AddErrorHandler<MyNodeErrorHandler>()
-           .AddErrorHandler<RetryErrorHandler>(ServiceLifetime.Singleton);
-
-    // Register pipeline-level error handlers
-    builder.AddPipelineErrorHandler<MyPipelineErrorHandler>();
+    // Register resilience policies, which decide what happens when an item or a node fails
+    builder.AddResiliencePolicy<MyResiliencePolicy>()
+           .AddResiliencePolicy<RetryPolicy>(ServiceLifetime.Singleton);
 
     // Register dead letter sinks for failed items
     builder.AddDeadLetterSink<MyDeadLetterSink>();
@@ -178,6 +178,9 @@ services.AddNPipeline(builder =>
     builder.AddLineageSinkProvider<MyLineageSinkProvider>();
 });
 ```
+
+Registering a resilience policy makes it available from the container, but doesn't apply it to a pipeline. To apply one, see
+[Error Handling with DI](#error-handling-with-di).
 
 ## Configuration
 
@@ -196,11 +199,9 @@ services.AddNPipeline(builder =>
     builder.AddPipeline<TPipeline>()             // Transient lifetime
            .AddPipeline<TPipeline>(lifetime);   // Specific lifetime
 
-    // Error Handlers
-    builder.AddErrorHandler<THandler>()          // Transient lifetime
-           .AddErrorHandler<THandler>(lifetime) // Specific lifetime
-           .AddPipelineErrorHandler<THandler>()  // Transient lifetime
-           .AddPipelineErrorHandler<THandler>(lifetime); // Specific lifetime
+    // Resilience Policies
+    builder.AddResiliencePolicy<TPolicy>()       // Transient lifetime
+           .AddResiliencePolicy<TPolicy>(lifetime); // Specific lifetime
 
     // Sinks
     builder.AddDeadLetterSink<TSink>()           // Transient lifetime
@@ -222,7 +223,7 @@ Assembly scanning automatically discovers and registers these component types:
 
 - **Nodes**: Classes implementing `INode`
 - **Pipeline Definitions**: Classes implementing `IPipelineDefinition`
-- **Error Handlers**: Classes implementing `INodeErrorHandler` or `IPipelineErrorHandler`
+- **Resilience Policies**: Classes implementing `IResiliencePolicy`
 - **Sinks**: Classes implementing `IDeadLetterSink`, `ILineageSink`, or `IPipelineLineageSink`
 - **Providers**: Classes implementing `IPipelineLineageSinkProvider`
 
@@ -245,14 +246,14 @@ services.AddNPipeline(
 
 Choose appropriate service lifetimes based on your requirements:
 
-- **Transient**: New instance for every request (default)
-- **Scoped**: One instance per scope (recommended for most nodes)
+- **Transient**: New instance for every request (default, recommended for most nodes)
+- **Scoped**: One instance per scope. `RunPipelineAsync` creates a scope for each run
 - **Singleton**: Single instance for the application lifetime
 
 ```csharp
 services.AddNPipeline(builder =>
 {
-    // Use Scoped for stateful nodes that need per-request isolation
+    // Use Scoped for nodes that share state within one pipeline run
     builder.AddNode<StatefulTransformNode>(ServiceLifetime.Scoped);
 
     // Use Singleton for stateless, thread-safe nodes
@@ -267,8 +268,10 @@ services.AddNPipeline(builder =>
 
 ### Custom Node with Dependencies
 
+The container supplies a node's constructor parameters:
+
 ```csharp
-public class MyTransformNode : ITransformNode<Input, Output>
+public class MyTransformNode : TransformNode<Input, Output>
 {
     private readonly ILogger<MyTransformNode> _logger;
     private readonly IValidationService _validator;
@@ -279,29 +282,34 @@ public class MyTransformNode : ITransformNode<Input, Output>
         _validator = validator;
     }
 
-    public async Task<Output> TransformAsync(Input input, PipelineContext context)
+    public override ValueTask<Output> TransformAsync(Input item, PipelineContext context, CancellationToken cancellationToken)
     {
-        _logger.LogInformation("Processing item: {ItemId}", input.Id);
+        _logger.LogInformation("Processing item: {ItemId}", item.Id);
 
-        if (!_validator.Validate(input))
+        if (!_validator.Validate(item))
             throw new ValidationException("Invalid input");
 
-        return new Output { ProcessedData = input.Data.ToUpper() };
+        return ValueTask.FromResult(new Output { ProcessedData = item.Data.ToUpperInvariant() });
     }
 }
+```
 
-// Register with DI
+Register the node together with the services that it needs:
+
+```csharp
 var services = new ServiceCollection();
 services.AddLogging();
 services.AddSingleton<IValidationService, ValidationService>();
 
 services.AddNPipeline(builder =>
 {
-    builder.AddNode<MyTransformNode>(ServiceLifetime.Scoped);
+    builder.AddNode<MyTransformNode>();
 });
 ```
 
 ### Pipeline with Configuration
+
+A pipeline definition can also take constructor dependencies:
 
 ```csharp
 public class ConfigurablePipeline : IPipelineDefinition
@@ -313,57 +321,97 @@ public class ConfigurablePipeline : IPipelineDefinition
         _configuration = configuration;
     }
 
-    public void Define(PipelineBuilder builder)
+    public void Define(PipelineBuilder builder, PipelineContext context)
     {
-        var batchSize = _configuration.GetValue<int>("Pipeline:BatchSize", 100);
+        var batchSize = _configuration.GetValue("Pipeline:BatchSize", 100);
 
-        builder.Source<DataSourceNode>()
-               .Transform<DataTransformNode>()
-               .Batch(batchSize)
-               .Sink<DataSinkNode>();
+        var source = builder.AddSource<DataSourceNode, Input>("source");
+        var transform = builder.AddTransform<DataTransformNode, Input, Output>("transform");
+        var batch = builder.AddBatcher<Output>("batch", batchSize, TimeSpan.FromSeconds(5));
+        var sink = builder.AddSink<DataSinkNode, IReadOnlyCollection<Output>>("sink");
+
+        builder.Connect(source, transform);
+        builder.Connect(transform, batch);
+        builder.Connect(batch, sink);
     }
 }
+```
 
-// Register with configuration
+`RunPipelineAsync` creates the definition itself, so it accepts only a definition with a parameterless constructor. To run any other definition, get it from the
+container and pass it to the runner:
+
+```csharp
 var services = new ServiceCollection();
 services.AddSingleton<IConfiguration>(configuration);
 
 services.AddNPipeline(builder =>
 {
-    builder.AddPipeline<ConfigurablePipeline>(ServiceLifetime.Scoped);
+    builder.AddNode<DataSourceNode>()
+           .AddNode<DataTransformNode>()
+           .AddNode<DataSinkNode>()
+           .AddPipeline<ConfigurablePipeline>(ServiceLifetime.Scoped);
 });
+
+await using var serviceProvider = services.BuildServiceProvider();
+await using var scope = serviceProvider.CreateAsyncScope();
+
+var pipeline = scope.ServiceProvider.GetRequiredService<ConfigurablePipeline>();
+var runner = scope.ServiceProvider.GetRequiredService<IPipelineRunner>();
+await using var context = scope.ServiceProvider.CreatePipelineContext();
+
+await runner.RunAsync(pipeline, context);
 ```
 
 ### Error Handling with DI
 
+A resilience policy decides what happens when an item, a stream, or a node fails. This policy records each item failure, and then leaves the decision to the
+node's own options:
+
 ```csharp
-public class DatabaseErrorHandler : INodeErrorHandler
+public class RecordFailuresPolicy : ResiliencePolicyBase
 {
-    private readonly ILogger<DatabaseErrorHandler> _logger;
+    private readonly ILogger<RecordFailuresPolicy> _logger;
     private readonly IErrorRepository _errorRepository;
 
-    public DatabaseErrorHandler(ILogger<DatabaseErrorHandler> logger, IErrorRepository errorRepository)
+    public RecordFailuresPolicy(ILogger<RecordFailuresPolicy> logger, IErrorRepository errorRepository)
     {
         _logger = logger;
         _errorRepository = errorRepository;
     }
 
-    public async Task<ErrorHandlingResult> HandleAsync(ErrorContext context, CancellationToken cancellationToken)
+    public override async ValueTask<ResilienceDecision> DecideItemFailureAsync<TIn>(ItemFailure<TIn> failure, CancellationToken cancellationToken)
     {
-        _logger.LogError(context.Exception, "Error processing item");
+        _logger.LogError(failure.Exception, "Node {NodeId} failed to process an item", failure.NodeId);
 
-        await _errorRepository.LogErrorAsync(context, cancellationToken);
+        await _errorRepository.LogErrorAsync(failure.NodeId, failure.Exception, cancellationToken);
 
-        return ErrorHandlingResult.Retry;
+        return await base.DecideItemFailureAsync(failure, cancellationToken);
     }
 }
+```
 
-// Register with DI
+Register the policy, get it from the container, and pass it to the context of the run:
+
+```csharp
 services.AddNPipeline(builder =>
 {
-    builder.AddErrorHandler<DatabaseErrorHandler>(ServiceLifetime.Scoped);
+    builder.AddPipeline<MyDataPipeline>()
+           .AddResiliencePolicy<RecordFailuresPolicy>(ServiceLifetime.Scoped);
 });
+
+await using var serviceProvider = services.BuildServiceProvider();
+await using var scope = serviceProvider.CreateAsyncScope();
+
+var policy = scope.ServiceProvider.GetRequiredService<RecordFailuresPolicy>();
+var runner = scope.ServiceProvider.GetRequiredService<IPipelineRunner>();
+await using var context = scope.ServiceProvider.CreatePipelineContext(
+    PipelineContextConfiguration.WithResilience(policy));
+
+await runner.RunAsync<MyDataPipeline>(context);
 ```
+
+A policy that the pipeline sets for itself takes precedence over the one in the context. If you set a policy by type in the pipeline definition, with
+`builder.AddResiliencePolicy<TPolicy>()`, NPipeline doesn't get it from the container, so the type needs a parameterless constructor.
 
 ## License
 

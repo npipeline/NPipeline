@@ -17,7 +17,6 @@ namespace NPipeline.Benchmarks.Benchmarks;
 public class ValueTaskFastPathBenchmarks
 {
     private readonly Dictionary<int, string> _cache = [];
-    private PipelineContext _ctx = null!;
     private PipelineRunner _runner = null!;
 
     [Params(1_000, 10_000, 100_000)]
@@ -30,15 +29,20 @@ public class ValueTaskFastPathBenchmarks
     public void Setup()
     {
         _runner = PipelineRunner.Create();
-        _ctx = PipelineContext.CreateDefault();
-        _ctx.Parameters["count"] = ItemCount;
-        _ctx.Parameters["cacheHitRate"] = CacheHitRate;
 
         // Pre-populate cache with some items
         for (var i = 0; i < ItemCount * CacheHitRate; i++)
         {
             _cache[i] = $"Cached_{i}";
         }
+    }
+
+    private PipelineContext NewContext()
+    {
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["count"] = ItemCount;
+        context.Parameters["cacheHitRate"] = CacheHitRate;
+        return context;
     }
 
     // ------------------------------------------------------------------------ 
@@ -52,13 +56,13 @@ public class ValueTaskFastPathBenchmarks
     [Benchmark(Baseline = true, Description = "Synchronous ValueTask completion")]
     public async Task ValueTask_SyncCompletion()
     {
-        await _runner.RunAsync<SyncCompletionPipeline>(_ctx);
+        await _runner.RunAsync<SyncCompletionPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Asynchronous ValueTask completion")]
     public async Task ValueTask_AsyncCompletion()
     {
-        await _runner.RunAsync<AsyncCompletionPipeline>(_ctx);
+        await _runner.RunAsync<AsyncCompletionPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 
@@ -68,13 +72,13 @@ public class ValueTaskFastPathBenchmarks
     [Benchmark(Description = "Zero allocation cache lookup")]
     public async Task ZeroAllocation_CacheLookup()
     {
-        await _runner.RunAsync<ZeroAllocationCachePipeline>(_ctx);
+        await _runner.RunAsync<ZeroAllocationCachePipeline>(NewContext());
     }
 
     [Benchmark(Description = "Traditional async cache lookup")]
     public async Task Traditional_AsyncCacheLookup()
     {
-        await _runner.RunAsync<TraditionalCachePipeline>(_ctx);
+        await _runner.RunAsync<TraditionalCachePipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 

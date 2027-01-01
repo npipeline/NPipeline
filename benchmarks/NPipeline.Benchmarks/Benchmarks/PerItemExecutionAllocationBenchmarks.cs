@@ -17,7 +17,6 @@ namespace NPipeline.Benchmarks.Benchmarks;
 [RankColumn]
 public class PerItemExecutionAllocationBenchmarks
 {
-    private PipelineContext _context = null!;
     private PipelineRunner _runner = null!;
 
     [Params(10_000, 100_000)]
@@ -27,14 +26,19 @@ public class PerItemExecutionAllocationBenchmarks
     public void Setup()
     {
         _runner = PipelineRunner.Create();
-        _context = PipelineContext.CreateDefault();
-        _context.Parameters["count"] = ItemCount;
+    }
+
+    private PipelineContext NewContext()
+    {
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["count"] = ItemCount;
+        return context;
     }
 
     [Benchmark(Description = "Synchronous transform, sequential strategy")]
     public async Task SynchronousTransform()
     {
-        await _runner.RunAsync<SyncPipeline>(_context);
+        await _runner.RunAsync<SyncPipeline>(NewContext());
     }
 
     private sealed class SyncPipeline : IPipelineDefinition

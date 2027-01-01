@@ -34,27 +34,32 @@ Use `DataStream<T>` lazy streaming rather than materializing entire datasets:
 
 ```csharp
 // Good - streams one item at a time
-public override DataStream<Record> OpenStream(PipelineContext ctx, CancellationToken ct)
-    => DataStream.FromAsyncEnumerable(ReadRecordsAsync(ct));
+public override IDataStream<Record> OpenStream(PipelineContext ctx, CancellationToken ct)
+    => new DataStream<Record>(ReadRecordsAsync(ct));
 
 // Bad - loads everything into memory
-public override DataStream<Record> OpenStream(PipelineContext ctx, CancellationToken ct)
-    => DataStream.FromEnumerable(ReadAllRecords()); // OOM risk
+public override IDataStream<Record> OpenStream(PipelineContext ctx, CancellationToken ct)
+    => new InMemoryDataStream<Record>(ReadAllRecords()); // OOM risk
 ```
 
 ### Use Batching for I/O-Bound Operations
 
-Batch database writes and API calls to amortize per-call overhead:
+Batch database writes and API calls to amortize per-call overhead. `AddBatcher` emits a batch when it reaches the batch
+size or the time limit, whichever comes first:
 
 ```csharp
-handle.WithBatching(builder, new BatchingOptions { BatchSize = 100 });
+var batch = builder.AddBatcher<Order>("batch", batchSize: 100, timespan: TimeSpan.FromSeconds(5));
 ```
+
+See [Batching and Windowing](../guides/batching-and-windowing.md) for details.
 
 ### Use Parallel Execution for CPU-Bound Transforms
 
+With the `NPipeline.Extensions.Parallelism` package, a transform can process several items at the same time:
+
 ```csharp
-handle.WithParallelExecution(builder, options =>
-    options.WithDegreeOfParallelism(Environment.ProcessorCount));
+handle.RunParallel(builder, options =>
+    options.MaxDegreeOfParallelism(Environment.ProcessorCount));
 ```
 
 ## Don'ts

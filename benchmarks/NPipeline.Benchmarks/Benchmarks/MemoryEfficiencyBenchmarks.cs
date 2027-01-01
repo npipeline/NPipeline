@@ -17,7 +17,6 @@ namespace NPipeline.Benchmarks.Benchmarks;
 [RankColumn]
 public class MemoryEfficiencyBenchmarks
 {
-    private PipelineContext _ctx = null!;
     private PipelineRunner _runner = null!;
 
     [Params(1_000, 10_000, 100_000)]
@@ -30,9 +29,14 @@ public class MemoryEfficiencyBenchmarks
     public void Setup()
     {
         _runner = PipelineRunner.Create();
-        _ctx = PipelineContext.CreateDefault();
-        _ctx.Parameters["count"] = ItemCount;
-        _ctx.Parameters["batchSize"] = BatchSize;
+    }
+
+    private PipelineContext NewContext()
+    {
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["count"] = ItemCount;
+        context.Parameters["batchSize"] = BatchSize;
+        return context;
     }
 
     // ------------------------------------------------------------------------ 
@@ -42,19 +46,19 @@ public class MemoryEfficiencyBenchmarks
     [Benchmark(Baseline = true, Description = "Streaming pipeline (no materialization)")]
     public async Task Streaming_NoMaterialization()
     {
-        await _runner.RunAsync<StreamingPipeline>(_ctx);
+        await _runner.RunAsync<StreamingPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Materialization pipeline (full buffering)")]
     public async Task Materialization_FullBuffering()
     {
-        await _runner.RunAsync<MaterializationPipeline>(_ctx);
+        await _runner.RunAsync<MaterializationPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Hybrid streaming with selective materialization")]
     public async Task Hybrid_SelectiveMaterialization()
     {
-        await _runner.RunAsync<HybridPipeline>(_ctx);
+        await _runner.RunAsync<HybridPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 
@@ -64,13 +68,13 @@ public class MemoryEfficiencyBenchmarks
     [Benchmark(Description = "Low allocation streaming transform")]
     public async Task LowAllocation_Streaming()
     {
-        await _runner.RunAsync<LowAllocationStreamingPipeline>(_ctx);
+        await _runner.RunAsync<LowAllocationStreamingPipeline>(NewContext());
     }
 
     [Benchmark(Description = "High allocation materializing transform")]
     public async Task HighAllocation_Materializing()
     {
-        await _runner.RunAsync<HighAllocationMaterializingPipeline>(_ctx);
+        await _runner.RunAsync<HighAllocationMaterializingPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 
@@ -80,22 +84,25 @@ public class MemoryEfficiencyBenchmarks
     [Benchmark(Description = "Small batch size (64)")]
     public async Task Batching_SmallBatch()
     {
-        _ctx.Parameters["batchSize"] = 64;
-        await _runner.RunAsync<BatchingPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["batchSize"] = 64;
+        await _runner.RunAsync<BatchingPipeline>(context);
     }
 
     [Benchmark(Description = "Medium batch size (256)")]
     public async Task Batching_MediumBatch()
     {
-        _ctx.Parameters["batchSize"] = 256;
-        await _runner.RunAsync<BatchingPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["batchSize"] = 256;
+        await _runner.RunAsync<BatchingPipeline>(context);
     }
 
     [Benchmark(Description = "Large batch size (1024)")]
     public async Task Batching_LargeBatch()
     {
-        _ctx.Parameters["batchSize"] = 1024;
-        await _runner.RunAsync<BatchingPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["batchSize"] = 1024;
+        await _runner.RunAsync<BatchingPipeline>(context);
     }
 
     // ------------------------------------------------------------------------ 
@@ -105,13 +112,13 @@ public class MemoryEfficiencyBenchmarks
     [Benchmark(Description = "Tumbling window (fixed size)")]
     public async Task Windowing_TumblingWindow()
     {
-        await _runner.RunAsync<TumblingWindowPipeline>(_ctx);
+        await _runner.RunAsync<TumblingWindowPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Sliding window (fixed size)")]
     public async Task Windowing_SlidingWindow()
     {
-        await _runner.RunAsync<SlidingWindowPipeline>(_ctx);
+        await _runner.RunAsync<SlidingWindowPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 

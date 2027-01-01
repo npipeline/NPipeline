@@ -39,6 +39,8 @@ await runner.RunAsync<MyPipeline>(context, cancellationToken);
 await runner.RunAsync(definition, context, cancellationToken);
 ```
 
+A runner can run many pipelines, one after another or at the same time. A context is for one run, so each call needs its own. For more information, see [Create a new context for each run](../guides/pipeline-context.md#create-a-new-context-for-each-run).
+
 ## Runner Dependencies
 
 `PipelineRunner` is a primary constructor class that receives all dependencies:

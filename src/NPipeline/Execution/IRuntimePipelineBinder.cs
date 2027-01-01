@@ -40,4 +40,10 @@ public readonly record struct RuntimePipelineBindingResult(
     IPipelineLineageSink? PipelineLineageSink,
     IResiliencePolicy ResiliencePolicy,
     ILineageCollector? LineageCollector = null,
-    IReadOnlyList<object>? RunOwnedInstances = null);
+    IReadOnlyList<object>? RunOwnedInstances = null)
+{
+    /// <summary>
+    ///     The caller's decorator that <see cref="LineageSink" /> has applied, if any.
+    /// </summary>
+    internal Func<ILineageSink?, ILineageSink?>? AppliedLineageSinkDecorator { get; init; }
+}

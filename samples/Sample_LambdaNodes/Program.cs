@@ -19,7 +19,6 @@ public static class Program
         Console.WriteLine();
 
         var runner = PipelineRunner.Create();
-        var context = PipelineContext.CreateDefault();
 
         // Example 1: Simple synchronous pipeline
         Console.WriteLine("\n📌 Example 1: Simple Synchronous Pipeline");
@@ -29,7 +28,7 @@ public static class Program
 
         try
         {
-            await runner.RunAsync<SimpleLambdaPipeline>(context);
+            await runner.RunAsync<SimpleLambdaPipeline>(PipelineContext.CreateDefault());
         }
         catch (Exception ex)
         {
@@ -44,7 +43,7 @@ public static class Program
 
         try
         {
-            await runner.RunAsync<HybridApproachPipeline>(context);
+            await runner.RunAsync<HybridApproachPipeline>(PipelineContext.CreateDefault());
         }
         catch (Exception ex)
         {
@@ -59,7 +58,7 @@ public static class Program
 
         try
         {
-            await runner.RunAsync<ErrorHandlingPipeline>(context);
+            await runner.RunAsync<ErrorHandlingPipeline>(PipelineContext.CreateDefault());
         }
         catch (Exception ex)
         {
@@ -74,7 +73,7 @@ public static class Program
 
         try
         {
-            await runner.RunAsync<ComplexTransformationPipeline>(context);
+            await runner.RunAsync<ComplexTransformationPipeline>(PipelineContext.CreateDefault());
         }
         catch (Exception ex)
         {

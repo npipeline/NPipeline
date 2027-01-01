@@ -17,7 +17,6 @@ namespace NPipeline.Benchmarks.Benchmarks;
 [RankColumn]
 public class GCPressureBenchmarks
 {
-    private PipelineContext _ctx = null!;
     private PipelineRunner _runner = null!;
 
     [Params(10_000, 100_000, 1_000_000)]
@@ -30,9 +29,14 @@ public class GCPressureBenchmarks
     public void Setup()
     {
         _runner = PipelineRunner.Create();
-        _ctx = PipelineContext.CreateDefault();
-        _ctx.Parameters["count"] = ItemCount;
-        _ctx.Parameters["allocationFactor"] = AllocationFactor;
+    }
+
+    private PipelineContext NewContext()
+    {
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["count"] = ItemCount;
+        context.Parameters["allocationFactor"] = AllocationFactor;
+        return context;
     }
 
     // ------------------------------------------------------------------------
@@ -42,22 +46,25 @@ public class GCPressureBenchmarks
     [Benchmark(Baseline = true, Description = "Low allocation sustained load")]
     public async Task SustainedLoad_LowAllocation()
     {
-        _ctx.Parameters["allocationFactor"] = 1;
-        await _runner.RunAsync<SustainedLoadPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["allocationFactor"] = 1;
+        await _runner.RunAsync<SustainedLoadPipeline>(context);
     }
 
     [Benchmark(Description = "Medium allocation sustained load")]
     public async Task SustainedLoad_MediumAllocation()
     {
-        _ctx.Parameters["allocationFactor"] = 5;
-        await _runner.RunAsync<SustainedLoadPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["allocationFactor"] = 5;
+        await _runner.RunAsync<SustainedLoadPipeline>(context);
     }
 
     [Benchmark(Description = "High allocation sustained load")]
     public async Task SustainedLoad_HighAllocation()
     {
-        _ctx.Parameters["allocationFactor"] = 10;
-        await _runner.RunAsync<SustainedLoadPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["allocationFactor"] = 10;
+        await _runner.RunAsync<SustainedLoadPipeline>(context);
     }
 
     // ------------------------------------------------------------------------
@@ -67,19 +74,19 @@ public class GCPressureBenchmarks
     [Benchmark(Description = "Short-lived objects")]
     public async Task MemoryPressure_ShortLived()
     {
-        await _runner.RunAsync<ShortLivedObjectsPipeline>(_ctx);
+        await _runner.RunAsync<ShortLivedObjectsPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Medium-lived objects")]
     public async Task MemoryPressure_MediumLived()
     {
-        await _runner.RunAsync<MediumLivedObjectsPipeline>(_ctx);
+        await _runner.RunAsync<MediumLivedObjectsPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Long-lived objects")]
     public async Task MemoryPressure_LongLived()
     {
-        await _runner.RunAsync<LongLivedObjectsPipeline>(_ctx);
+        await _runner.RunAsync<LongLivedObjectsPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------
@@ -89,13 +96,13 @@ public class GCPressureBenchmarks
     [Benchmark(Description = "Sequential processing under load")]
     public async Task GCPressure_Sequential()
     {
-        await _runner.RunAsync<SequentialGCPipeline>(_ctx);
+        await _runner.RunAsync<SequentialGCPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Parallel processing under load")]
     public async Task GCPressure_Parallel()
     {
-        await _runner.RunAsync<ParallelGCPipeline>(_ctx);
+        await _runner.RunAsync<ParallelGCPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------
@@ -105,13 +112,13 @@ public class GCPressureBenchmarks
     [Benchmark(Description = "Large object allocation")]
     public async Task LargeObject_Allocation()
     {
-        await _runner.RunAsync<LargeObjectPipeline>(_ctx);
+        await _runner.RunAsync<LargeObjectPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Many small objects allocation")]
     public async Task ManySmallObjects_Allocation()
     {
-        await _runner.RunAsync<ManySmallObjectsPipeline>(_ctx);
+        await _runner.RunAsync<ManySmallObjectsPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------
@@ -121,13 +128,13 @@ public class GCPressureBenchmarks
     [Benchmark(Description = "Batching with GC pressure")]
     public async Task Batching_GCPressure()
     {
-        await _runner.RunAsync<BatchingGCPipeline>(_ctx);
+        await _runner.RunAsync<BatchingGCPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Streaming with GC pressure")]
     public async Task Streaming_GCPressure()
     {
-        await _runner.RunAsync<StreamingGCPipeline>(_ctx);
+        await _runner.RunAsync<StreamingGCPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------

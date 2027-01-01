@@ -363,6 +363,12 @@ internal static class ErrorMessages
                $"See: {DocsBaseUrl}#{ErrorCodes.RouteEdgeHasNoRule}";
     }
 
+    public static string ContextAlreadyUsed() =>
+        $"[{ErrorCodes.ContextAlreadyUsed}] This PipelineContext has already been used for a pipeline run. " +
+        $"A context holds the state of one run, so it cannot be used for another, even after the first has ended. " +
+        $"Create a new PipelineContext for each run. " +
+        $"See: {DocsBaseUrl}#{ErrorCodes.ContextAlreadyUsed}";
+
     #endregion
 
     #region Resource and Capacity Errors (NP05xx)

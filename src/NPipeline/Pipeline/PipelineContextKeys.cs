@@ -86,7 +86,11 @@ public static class PipelineContextKeys
     public const string DeadLetterSinkDecorator = "NPipeline.DeadLetterSinkDecorator";
 
     /// <summary>Lineage sink decorator hook key (value: Func&lt;ILineageSink?, ILineageSink?&gt;).</summary>
-    /// <remarks>Allows extensions to decorate the resolved lineage sink at pipeline execution time.</remarks>
+    /// <remarks>
+    ///     Allows extensions to decorate the resolved lineage sink at pipeline execution time. A sub-pipeline that inherits
+    ///     its parent's sink inherits it decorated, and the same decorator is not called again. A different decorator, set
+    ///     on the sub-pipeline's own context, is applied on top.
+    /// </remarks>
     public const string LineageSinkDecorator = "NPipeline.LineageSinkDecorator";
 
     /// <summary>

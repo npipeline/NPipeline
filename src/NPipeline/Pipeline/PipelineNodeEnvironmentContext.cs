@@ -36,8 +36,8 @@ public sealed class PipelineNodeEnvironmentContext
     ///         instance supplied here replaces the one the pipeline definition registered for that node.
     ///     </para>
     ///     <para>
-    ///         The run owns these instances: it disposes each one when the run ends, however it ends. Supply a fresh
-    ///         instance for each run; one reused across runs is already disposed on the second.
+    ///         The run owns these instances: it disposes each one when the run ends, however it ends. Supply a new
+    ///         instance with each context; one used again in a later run is already disposed.
     ///     </para>
     /// </remarks>
     public Dictionary<string, INode> PreconfiguredNodeInstances { get; } = new();

@@ -90,11 +90,11 @@ var totals = builder.GroupItems<Sale>()
         accumulator: (sum, sale) => sum + sale.Amount,
         timestampExtractor: sale => sale.Timestamp);
 
-// Sliding window
-var averages = builder.GroupItems<Measurement>()
-    .ForTemporalCorrectnessWithSlidingWindows(
+// Sliding window: emits the sum and count for each window
+var sumsAndCounts = builder.GroupItems<Measurement>()
+    .ForRollingWindow(
         windowSize: TimeSpan.FromMinutes(5),
-        slide: TimeSpan.FromMinutes(1),
+        slideInterval: TimeSpan.FromMinutes(1),
         keySelector: m => m.SensorId,
         initialValue: () => (Sum: 0.0, Count: 0),
         accumulator: (acc, m) => (acc.Sum + m.Value, acc.Count + 1),

@@ -13,102 +13,139 @@ dotnet add package NPipeline.Connectors.MongoDB
 
 ### Reading from MongoDB
 
+This program reads every customer and prints each one. The model needs a parameterless constructor and settable properties. By default, a property maps to the
+camel-case form of its name, such as `name` for `Name`. To map a property to another field, such as `_id`, use the `[MongoField]` attribute:
+
 ```csharp
+using NPipeline.Connectors.MongoDB.Attributes;
 using NPipeline.Connectors.MongoDB.Configuration;
 using NPipeline.Connectors.MongoDB.Nodes;
+using NPipeline.Execution;
 using NPipeline.Pipeline;
-using MongoDB.Driver;
 
-// Define your model
-public record Customer(string Id, string Name, string Email);
+await using var context = new PipelineContext();
+await PipelineRunner.Create().RunAsync<ReadCustomersPipeline>(context);
 
-// Create a source node
-var connectionString = "mongodb://localhost:27017";
-var configuration = new MongoConfiguration
+public class Customer
 {
-    DatabaseName = "mydb",
-    CollectionName = "customers",
-    BatchSize = 1000
-};
+    [MongoField("_id")]
+    public string Id { get; set; } = "";
 
-var source = new MongoSourceNode<Customer>(connectionString, configuration);
+    public string Name { get; set; } = "";
 
-// Use in a pipeline
-var pipeline = new PipelineBuilder()
-    .AddSource(source, "customer_source")
-    .AddSink<ConsoleSinkNode<Customer>, Customer>("console_sink")
-    .Build();
+    public string Email { get; set; } = "";
+}
 
-await pipeline.RunAsync();
+public class ReadCustomersPipeline : IPipelineDefinition
+{
+    public void Define(PipelineBuilder builder, PipelineContext context)
+    {
+        var connectionString = "mongodb://localhost:27017";
+        var configuration = new MongoConfiguration
+        {
+            DatabaseName = "mydb",
+            CollectionName = "customers",
+            BatchSize = 1000
+        };
+
+        var source = builder.AddSource(new MongoSourceNode<Customer>(connectionString, configuration), "customer_source");
+        var sink = builder.AddSink<Customer>(customer => Console.WriteLine($"{customer.Name} <{customer.Email}>"), "console_sink");
+
+        builder.Connect(source, sink);
+    }
+}
 ```
 
 ### Writing to MongoDB
 
+This pipeline inserts each customer, or replaces the document that has the same `_id`. It uses the `Customer` class from the previous example:
+
 ```csharp
-using NPipeline.Connectors.MongoDB.Configuration;
-using NPipeline.Connectors.MongoDB.Nodes;
-using NPipeline.Pipeline;
-
-// Define your model
-public record Customer(string Id, string Name, string Email);
-
-// Create a sink node
-var connectionString = "mongodb://localhost:27017";
-var configuration = new MongoConfiguration
+public class WriteCustomersPipeline : IPipelineDefinition
 {
-    DatabaseName = "mydb",
-    CollectionName = "customers",
-    WriteStrategy = MongoWriteStrategy.Upsert,
-    UpsertKeyFields = ["Id"]
-};
+    public void Define(PipelineBuilder builder, PipelineContext context)
+    {
+        var connectionString = "mongodb://localhost:27017";
+        var configuration = new MongoConfiguration
+        {
+            DatabaseName = "mydb",
+            CollectionName = "customers",
+            WriteStrategy = MongoWriteStrategy.Upsert,
+            UpsertKeyFields = ["_id"]
+        };
 
-var sink = new MongoSinkNode<Customer>(connectionString, configuration);
+        var customers = new[]
+        {
+            new Customer { Id = "c1", Name = "Ana", Email = "ana@example.com" },
+            new Customer { Id = "c2", Name = "Ben", Email = "ben@example.com" }
+        };
 
-// Use in a pipeline
-var pipeline = new PipelineBuilder()
-    .AddSource<InMemorySourceNode<Customer>, Customer>("source")
-    .AddSink(sink, "customer_sink")
-    .Build();
+        var source = builder.AddSource(() => customers, "customers");
+        var sink = builder.AddSink(new MongoSinkNode<Customer>(connectionString, configuration), "customer_sink");
 
-await pipeline.RunAsync();
+        builder.Connect(source, sink);
+    }
+}
 ```
+
+> **Important:** `UpsertKeyFields` takes the names of document fields, not of .NET properties. If a document contains none of the key fields, the sink has nothing
+> to match on, and each write can replace an unrelated document.
 
 ### Watching MongoDB Changes with Change Streams
 
+Change streams need a replica set or a sharded cluster. This pipeline runs until you cancel it, and prints each change to the `customers` collection. The
+`mapper` parameter converts a change to your own type:
+
 ```csharp
-using NPipeline.Connectors.MongoDB.Configuration;
+using NPipeline.Connectors.MongoDB.Mapping;
 using NPipeline.Connectors.MongoDB.Nodes;
 using NPipeline.Pipeline;
 
-// Define your model
-public record CustomerChangeEvent(string Id, string OperationType, Customer FullDocument);
-
-// Create a change stream source node
-var connectionString = "mongodb://localhost:27017";
-var configuration = new MongoConfiguration
+public class CustomerChange
 {
-    DatabaseName = "mydb",
-    CollectionName = "customers"
-};
+    public string Id { get; set; } = "";
 
-var source = new MongoChangeStreamSourceNode<CustomerChangeEvent>(connectionString, configuration);
+    public string OperationType { get; set; } = "";
 
-// Use in a pipeline
-var pipeline = new PipelineBuilder()
-    .AddSource(source, "change_stream_source")
-    .AddSink<ConsoleSinkNode<CustomerChangeEvent>, CustomerChangeEvent>("console_sink")
-    .Build();
+    public Customer? Customer { get; set; }
+}
 
-await pipeline.RunAsync();
+public class WatchCustomersPipeline : IPipelineDefinition
+{
+    public void Define(PipelineBuilder builder, PipelineContext context)
+    {
+        var changes = new MongoChangeStreamSourceNode<CustomerChange>(
+            "mongodb://localhost:27017",
+            databaseName: "mydb",
+            collectionName: "customers",
+            mapper: change => new CustomerChange
+            {
+                Id = change.DocumentId?.ToString() ?? "",
+                OperationType = change.OperationType.ToString(),
+
+                // A delete has no document.
+                Customer = change.FullDocument is null
+                    ? null
+                    : MongoDocumentMapper.Map<Customer>(new MongoRow(change.FullDocument))
+            });
+
+        var source = builder.AddSource(changes, "change_stream_source");
+        var sink = builder.AddSink<CustomerChange>(change => Console.WriteLine($"{change.OperationType}: {change.Id}"), "console_sink");
+
+        builder.Connect(source, sink);
+    }
+}
 ```
+
+If you leave out `mapper`, the node maps the changed document itself to your type, and a delete fails because it has no document.
 
 ## Features
 
 - **Source Node** - Read documents from MongoDB collections with filtering, sorting, and projections
 - **Change Stream Source Node** - Monitor collection changes in real-time for CDC (Change Data Capture) scenarios
 - **Sink Node** - Write documents to MongoDB collections with multiple strategies
-- **Write Strategies** - InsertMany for bulk inserts, Upsert for idempotent updates, BulkWrite for mixed operations
-- **Duplicate Key Handling** - Configurable actions (Fail, Skip, Overwrite) when key conflicts occur
+- **Write Strategies** - InsertMany or BulkWrite for inserts, Upsert for idempotent updates
+- **Duplicate Key Handling** - Fail on a key conflict, or ignore the duplicate
 - **Custom Mapping** - Custom mappers for complex transformations between BSON and .NET types
 - **Batch Operations** - Configurable batch sizes for optimal throughput
 - **Filter & Projection** - Native MongoDB filter and projection support
@@ -124,36 +161,41 @@ The `MongoConfiguration` class provides configuration options:
 
 | Property                | Type                  | Default    | Description                                     |
 |-------------------------|-----------------------|------------|-------------------------------------------------|
-| `ConnectionString`      | `string`              | *required* | MongoDB connection string                       |
+| `ConnectionString`      | `string`              | `""`       | Not used by the nodes. Pass the connection string or client to the node's constructor |
 | `DatabaseName`          | `string`              | *required* | MongoDB database name                           |
 | `CollectionName`        | `string`              | *required* | MongoDB collection name                         |
 | `BatchSize`             | `int`                 | 1000       | Batch size for reading documents                |
 | `NoCursorTimeout`       | `bool`                | false      | Disable cursor timeout for long-running queries |
-| `ReadPreference`        | `ReadPreferenceMode?` | null       | Read preference mode (Primary, Secondary, etc.) |
-| `CommandTimeoutSeconds` | `int`                 | 30         | Command timeout in seconds                      |
-| `StreamResults`         | `bool`                | true       | Stream results instead of loading all at once   |
+| `ReadPreference`        | `ReadPreferenceMode?` | null       | Read preference mode (Primary, Secondary, etc.). See the note after this table |
+| `CommandTimeoutSeconds` | `int`                 | 30         | Command timeout in seconds. See the note after this table |
+| `StreamResults`         | `bool`                | true       | Has no effect. The source always streams        |
 | `WriteStrategy`         | `MongoWriteStrategy`  | BulkWrite  | Write strategy (InsertMany, Upsert, BulkWrite)  |
 | `WriteBatchSize`        | `int`                 | 1000       | Batch size for write operations                 |
 | `OrderedWrites`         | `bool`                | false      | Execute writes in order                         |
-| `OnDuplicate`           | `OnDuplicateAction`   | Fail       | Action on duplicate key (Fail, Skip, Overwrite) |
-| `UpsertKeyFields`       | `string[]`            | ["_id"]    | Key fields for upsert operations                |
+| `OnDuplicate`           | `OnDuplicateAction`   | Fail       | Action on duplicate key. See [OnDuplicateAction](#onduplicateaction) |
+| `UpsertKeyFields`       | `string[]`            | `["_id"]`  | Document fields that identify a document for upserts |
 | `Resilience`            | `Resilience`          | `MongoConnectorResilience.Default` | How the sink retries a batch. See [Resilience](#resilience) |
+
+`ReadPreference` and `CommandTimeoutSeconds` are settings of the MongoDB client, so they apply only to the clients in the shared connection pool. Set them in
+`MongoConnectorOptions.DefaultConfiguration` when you call `AddMongoConnector`. For a node that you create with a connection string, set the equivalent options in
+the connection string.
 
 ### MongoWriteStrategy
 
 The `MongoWriteStrategy` enum specifies the write operation mode:
 
-- **InsertMany** - Uses `inserts_many()` for new documents (fastest, fails on duplicates)
+- **InsertMany** - Uses `insertMany()` for new documents. `OnDuplicate` decides what happens to duplicates
 - **Upsert** - Uses `replaceOne()` with upsert enabled (idempotent, updates existing documents)
-- **BulkWrite** - Uses `bulkWrite()` for mixed operations with fine-grained control
+- **BulkWrite** - Uses `bulkWrite()` for new documents (default). `OnDuplicate` decides what happens to duplicates
 
 ### OnDuplicateAction
 
 The `OnDuplicateAction` enum specifies handling for duplicate key conflicts:
 
 - **Fail** - Throw an exception (default)
-- **Skip** - Skip the duplicate document
-- **Overwrite** - Replace the existing document
+- **Ignore** - Keep the existing document and skip the duplicate. Use it with `OrderedWrites = false` (the default): an ordered write stops at the first
+  duplicate, so the sink also skips the rest of the batch
+- **Overwrite** - Has the same effect as `Fail`. To replace existing documents, set `WriteStrategy` to `Upsert`
 
 ## Resilience
 
@@ -205,7 +247,10 @@ handles what they can't: outages longer than one immediate retry, with backoff i
 
 ### Custom Filtering and Sorting
 
+Pass MongoDB filter and sort definitions to the source node:
+
 ```csharp
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 var filter = Builders<BsonDocument>.Filter.Eq("status", "active");
@@ -221,45 +266,62 @@ var source = new MongoSourceNode<Customer>(
 
 ### Custom Mapping
 
-```csharp
-// Custom mapper for complex transformations
-Func<MongoRow, CustomerDto> mapper = row =>
-{
-    return new CustomerDto(
-        Id: row.GetValue<string>("_id"),
-        Name: row.GetValue<string>("name"),
-        Email: row.GetValue<string>("email"),
-        CreatedAt: row.GetValue<DateTime>("created_at")
-    );
-};
+To control how a document becomes an object, pass a mapper function. `MongoRow`, in the `NPipeline.Connectors.MongoDB.Mapping` namespace, reads the document's
+fields:
 
+```csharp
 var source = new MongoSourceNode<CustomerDto>(
     connectionString,
     configuration,
-    customMapper: mapper
+    customMapper: row => new CustomerDto
+    {
+        Id = row.Get<string>("_id"),
+        Name = row.Get<string>("name"),
+        Email = row.Get<string>("email"),
+        CreatedAt = row.Get<DateTime>("created_at")
+    }
 );
 ```
 
 ### Dependency Injection Integration
 
+`AddMongoConnector` registers a shared connection pool, `MongoSourceNodeFactory`, and `MongoSinkNodeFactory`. Take the factories as constructor parameters of your
+pipeline definition:
+
 ```csharp
-services.AddMongoDB(options =>
-{
-    options.ConnectionString = "mongodb://localhost:27017";
-});
+using NPipeline.Connectors.MongoDB.Configuration;
+using NPipeline.Connectors.MongoDB.DependencyInjection;
+using NPipeline.Pipeline;
 
-services.AddMongoSourceNode<Customer>(new MongoConfiguration
+public class ArchiveCustomersPipeline(MongoSourceNodeFactory sources, MongoSinkNodeFactory sinks) : IPipelineDefinition
 {
-    DatabaseName = "mydb",
-    CollectionName = "customers"
-});
+    public void Define(PipelineBuilder builder, PipelineContext context)
+    {
+        var source = builder.AddSource(sources.Create<Customer>("customers", "mydb"), "customer_source");
+        var sink = builder.AddSink(
+            sinks.Create<Customer>("customers_archive", "mydb", MongoWriteStrategy.Upsert), "archive_sink");
 
-services.AddMongoSinkNode<Customer>(new MongoConfiguration
+        builder.Connect(source, sink);
+    }
+}
+```
+
+Register the connector and the pipeline, and then run the pipeline that the container creates:
+
+```csharp
+var services = new ServiceCollection();
+
+services.AddMongoConnector(options =>
 {
-    DatabaseName = "mydb",
-    CollectionName = "customers_archive",
-    WriteStrategy = MongoWriteStrategy.Upsert
+    options.DefaultConnectionString = "mongodb://localhost:27017";
 });
+services.AddTransient<ArchiveCustomersPipeline>();
+
+await using var serviceProvider = services.BuildServiceProvider();
+var pipeline = serviceProvider.GetRequiredService<ArchiveCustomersPipeline>();
+
+await using var context = new PipelineContext();
+await PipelineRunner.Create().RunAsync(pipeline, context);
 ```
 
 ## Requirements

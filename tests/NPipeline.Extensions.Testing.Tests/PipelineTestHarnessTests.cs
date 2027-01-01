@@ -1,4 +1,6 @@
 using AwesomeAssertions;
+using NPipeline.Configuration;
+using NPipeline.Extensions.Parallelism;
 using NPipeline.Nodes;
 using NPipeline.Pipeline;
 using NPipeline.Reliability;
@@ -54,6 +56,137 @@ public class PipelineTestHarnessTests
         result.Success.Should().BeTrue();
         result.Errors.Should().ContainSingle().Which.Should().BeOfType<InvalidOperationException>();
         OwnPolicyPipeline.Policy.ItemDecisions.Should().Be(1, "the pipeline's own policy still runs inside the capture");
+    }
+
+    [Fact]
+    public async Task CaptureErrors_WhenANodeRunsInParallel_CapturesEveryError()
+    {
+        // Act
+        var result = await new PipelineTestHarness<ParallelFailingPipeline>()
+            .CaptureErrors()
+            .RunAsync();
+
+        // Assert
+        result.Success.Should().BeTrue();
+        result.Errors.Should().HaveCount(ParallelFailingPipeline.ItemCount);
+        result.Errors.Should().AllBeOfType<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task CapturedErrors_CanBeReadWhileARunIsInProgress()
+    {
+        // Arrange
+        var harness = new PipelineTestHarness<ParallelFailingPipeline>().CaptureErrors();
+        var errors = harness.CapturedErrors;
+
+        // Act
+        var run = Task.Run(() => harness.RunAsync());
+        var previousCount = 0;
+
+        while (!run.IsCompleted)
+        {
+            var read = errors.ToList();
+            read.Should().NotContainNulls();
+            read.Count.Should().BeGreaterThanOrEqualTo(previousCount);
+            previousCount = read.Count;
+        }
+
+        var result = await run;
+
+        // Assert
+        result.Success.Should().BeTrue();
+        errors.Should().HaveCount(ParallelFailingPipeline.ItemCount, "a list read before the run shows what the run captures");
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task RunAsync_UsesTheContextItWasGiven(bool captureErrors, bool passToken)
+    {
+        // Arrange
+        using var cts = new CancellationTokenSource();
+        var testDouble = new InMemorySinkNode<int>();
+        var runId = Guid.NewGuid();
+
+        var context = new PipelineContext(
+            new PipelineContextConfiguration(OptimizationProfile: PipelineOptimizationProfile.HighThroughput)
+            {
+                RunId = runId,
+                PipelineName = "configured-name",
+            });
+
+        context.NodeEnvironment.PreconfiguredNodeInstances["sink"] = testDouble;
+        var harness = new PipelineTestHarness<NamedSinkPipeline>(context);
+
+        if (captureErrors)
+            _ = harness.CaptureErrors();
+
+        // Act
+        var result = passToken
+            ? await harness.RunAsync(cts.Token)
+            : await harness.RunAsync();
+
+        // Assert
+        result.AssertSuccess();
+        testDouble.Items.Should().BeEquivalentTo([1, 2, 3]);
+        result.Context.Should().BeSameAs(context, "a copy can leave out settings the test made");
+        result.Context.RunIdentity.RunId.Should().Be(runId);
+        result.Context.RunIdentity.PipelineName.Should().Be("configured-name");
+        result.Context.ExecutionConfiguration.OptimizationProfile.Should().Be(PipelineOptimizationProfile.HighThroughput);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAsync_WithAToken_ObservesThatTokenAndTheContextsOwn(bool cancelTheContextsOwn)
+    {
+        // Arrange
+        using var contextCts = new CancellationTokenSource();
+        using var runCts = new CancellationTokenSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var harness = new PipelineTestHarness<WaitsForCancellationPipeline>(
+                new PipelineContext(PipelineContextConfiguration.WithCancellation(contextCts.Token)))
+            .WithContextItem(WaitsForCancellationTransform.StartedKey, started);
+
+        // Act
+        var run = harness.RunAsync(runCts.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await (cancelTheContextsOwn ? contextCts : runCts).CancelAsync();
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        result.Success.Should().BeFalse();
+        result.Errors.Should().ContainSingle().Which.Should().BeAssignableTo<OperationCanceledException>();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task RunAsync_ASecondTime_ReportsThatTheContextWasUsed(bool captureErrors, bool passToken)
+    {
+        // Arrange
+        using var cts = new CancellationTokenSource();
+        var harness = new PipelineTestHarness<SimplePipeline>();
+
+        if (captureErrors)
+            _ = harness.CaptureErrors();
+
+        var token = passToken
+            ? cts.Token
+            : CancellationToken.None;
+
+        (await harness.RunAsync(token)).AssertSuccess();
+
+        // Act
+        var second = await harness.RunAsync(token);
+
+        // Assert
+        second.Success.Should().BeFalse();
+        second.Errors.Should().ContainSingle().Which.Message.Should().Contain("NP0429");
     }
 
     [Fact]
@@ -172,12 +305,53 @@ public class PipelineTestHarnessTests
         }
     }
 
+    private sealed class NamedSinkPipeline : IPipelineDefinition
+    {
+        public void Define(PipelineBuilder builder, PipelineContext context)
+        {
+            var source = builder.AddInMemorySource(new[] { 1, 2, 3 });
+            var sink = builder.AddSink<InMemorySinkNode<int>, int>("sink");
+            builder.Connect(source, sink);
+        }
+    }
+
+    private sealed class WaitsForCancellationPipeline : IPipelineDefinition
+    {
+        public void Define(PipelineBuilder builder, PipelineContext context)
+        {
+            var source = builder.AddInMemorySource(new[] { 1 });
+            var waiting = builder.AddTransform<WaitsForCancellationTransform, int, int>();
+            var sink = builder.AddInMemorySink<int>(context);
+
+            builder.Connect(source, waiting);
+            builder.Connect(waiting, sink);
+        }
+    }
+
     private sealed class FailingPipeline : IPipelineDefinition
     {
         public void Define(PipelineBuilder builder, PipelineContext context)
         {
             var source = builder.AddInMemorySource(new[] { 1 });
             var failing = builder.AddTransform<AlwaysFailsTransform, int, int>();
+            var sink = builder.AddInMemorySink<int>(context);
+
+            builder.Connect(source, failing);
+            builder.Connect(failing, sink);
+        }
+    }
+
+    private sealed class ParallelFailingPipeline : IPipelineDefinition
+    {
+        public const int ItemCount = 2_000;
+
+        public void Define(PipelineBuilder builder, PipelineContext context)
+        {
+            var source = builder.AddInMemorySource(Enumerable.Range(0, ItemCount));
+
+            var failing = builder.AddTransform<AlwaysFailsTransform, int, int>()
+                .WithBlockingParallelism(builder, maxDegreeOfParallelism: 8);
+
             var sink = builder.AddInMemorySink<int>(context);
 
             builder.Connect(source, failing);
@@ -225,6 +399,18 @@ public class PipelineTestHarnessTests
             var source = builder.AddInMemorySource(new[] { 1, 2, 3 });
             var sink = builder.AddInMemorySink<int>(context);
             builder.Connect(source, sink);
+        }
+    }
+
+    private sealed class WaitsForCancellationTransform : TransformNode<int, int>
+    {
+        public const string StartedKey = "testing.started";
+
+        public override async ValueTask<int> TransformAsync(int item, PipelineContext context, CancellationToken cancellationToken)
+        {
+            ((TaskCompletionSource)context.Items[StartedKey]).SetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return item;
         }
     }
 

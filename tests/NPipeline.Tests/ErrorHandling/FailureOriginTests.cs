@@ -255,10 +255,9 @@ public sealed class FailureOriginTests
     public async Task AnExceptionInstanceThrownAgainByAnotherRun_IsThatRunsFailure()
     {
         var shared = Boom();
-        await using var context = new PipelineContext();
 
-        var first = await RunAndFailAsync(Linear(b => b.AddTransform<int, int>(_ => throw shared, "first")), context);
-        var second = await RunAndFailAsync(Linear(b => b.AddTransform<int, int>(_ => throw shared, "second")), context);
+        var first = await RunAndFailAsync(Linear(b => b.AddTransform<int, int>(_ => throw shared, "first")));
+        var second = await RunAndFailAsync(Linear(b => b.AddTransform<int, int>(_ => throw shared, "second")));
 
         first.NodeId.Should().Be("first");
         second.NodeId.Should().Be("second");
@@ -280,9 +279,6 @@ public sealed class FailureOriginTests
         origins.Find(failure).Should().Be("inner");
         origins.Find(wrapper).Should().Be("inner");
         origins.Find(Boom()).Should().BeNull("another exception is another failure");
-
-        origins.Clear();
-        origins.Find(failure).Should().BeNull();
     }
 
     private static Action<PipelineBuilder> Linear(Func<PipelineBuilder, TransformNodeHandle<int, int>> addNode) => b =>

@@ -17,6 +17,10 @@ namespace NPipeline.Pipeline;
 ///         Each call to <see cref="RunAsync{TDefinition}" /> creates fresh instances of all nodes,
 ///         ensuring proper isolation between pipeline runs.
 ///     </para>
+///     <para>
+///         A <see cref="PipelineContext" /> is good for one run. Running with a context that has already been used
+///         throws an <see cref="InvalidOperationException" />; create a new context for each run.
+///     </para>
 /// </remarks>
 /// <example>
 ///     <code>
@@ -45,6 +49,7 @@ public interface IPipelineRunner
     /// <typeparam name="TDefinition">The type of the pipeline definition.</typeparam>
     /// <param name="context">The pipeline context containing execution configuration, cancellation token, and services.</param>
     /// <returns>A task that represents the asynchronous operation.</returns>
+    /// <exception cref="InvalidOperationException">The context has already been used for a run.</exception>
     /// <remarks>
     ///     The runner will construct all nodes, connect them according to the pipeline definition,
     ///     and execute them. If any error occurs, the runner will invoke the error handler and
@@ -61,5 +66,6 @@ public interface IPipelineRunner
     /// <param name="context">The pipeline context containing execution configuration, cancellation token, and services.</param>
     /// <param name="cancellationToken">Cancellation token for the pipeline execution.</param>
     /// <returns>A task that represents the asynchronous operation.</returns>
+    /// <exception cref="InvalidOperationException">The context has already been used for a run.</exception>
     Task RunAsync(IPipelineDefinition definition, PipelineContext context, CancellationToken cancellationToken = default);
 }

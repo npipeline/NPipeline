@@ -16,6 +16,13 @@ namespace NPipeline.Pipeline;
 /// </summary>
 /// <remarks>
 ///     <para>
+///         <strong>One Run Per Context:</strong>
+///         A context holds the state of one run: its identity, node outcomes, resolved sinks, and the resources to
+///         dispose. Create a new context for each run. Running a pipeline with a context that has already been used
+///         throws an <see cref="InvalidOperationException" />, whether the earlier run succeeded, failed, or is still in
+///         progress.
+///     </para>
+///     <para>
 ///         <strong>Optimization Profile Controls Thread Safety:</strong>
 ///     </para>
 ///     <para>
@@ -95,6 +102,7 @@ public sealed class PipelineContext : IAsyncDisposable
     // fire-and-forget so a subsequent DisposeAsync can await them instead of leaving unobserved work behind.
     private List<Task>? _lateDisposals;
     private volatile RunCancellation? _runCancellation;
+    private int _used;
 
     /// <summary>
     ///     Creates a new <see cref="PipelineContext" /> with the specified configuration.
@@ -412,17 +420,18 @@ public sealed class PipelineContext : IAsyncDisposable
     }
 
     /// <summary>
-    ///     Makes <see cref="CancellationToken" /> also observe <paramref name="runCancellationToken" /> until the returned
-    ///     scope is disposed at the end of the run.
+    ///     Claims this context for a run, and makes <see cref="CancellationToken" /> also observe
+    ///     <paramref name="runCancellationToken" /> until the returned scope is disposed at the end of the run.
     /// </summary>
     /// <remarks>
     ///     Node execution observes the context's token. Without this link, cancelling the token passed to the runner
     ///     would reach only the setup stage and never stop a running pipeline.
     /// </remarks>
-    internal IDisposable LinkRunCancellation(CancellationToken runCancellationToken)
+    /// <exception cref="InvalidOperationException">The context has already been used for a run.</exception>
+    internal IDisposable BeginRun(CancellationToken runCancellationToken)
     {
-        if (_runCancellation is not null)
-            throw new InvalidOperationException("A PipelineContext can only be used by one pipeline run at a time.");
+        if (Interlocked.Exchange(ref _used, 1) != 0)
+            throw new InvalidOperationException(ErrorMessages.ContextAlreadyUsed());
 
         // Always link, even when the caller's token cannot be cancelled: the runner needs to be able to cancel the
         // run itself, for example to stop sibling terminals when one fails.

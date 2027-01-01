@@ -47,9 +47,4 @@ internal sealed class FailureOrigins
 
         return null;
     }
-
-    /// <summary>
-    ///     Forgets every failure, so that one run's records cannot answer for the next.
-    /// </summary>
-    public void Clear() => Volatile.Write(ref _nodeIds, null);
 }

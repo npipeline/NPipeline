@@ -19,7 +19,7 @@ dotnet add package NPipeline.Extensions.Testing.AwesomeAssertions
 ## Requirements
 
 - **.NET 8.0**, **9.0**, or **10.0**
-- **AwesomeAssertions 1.0.0** or later
+- **AwesomeAssertions** (automatically included as a dependency)
 - **NPipeline.Extensions.Testing** (automatically included as a dependency)
 
 ## Features
@@ -28,80 +28,104 @@ dotnet add package NPipeline.Extensions.Testing.AwesomeAssertions
 - **AwesomeAssertions Integration**: Seamlessly integrates with the AwesomeAssertions library
 - **In-Memory Sink Assertions**: Validate data captured by in-memory sink nodes
 - **Test Result Validation**: Comprehensive validation of pipeline execution results
-- **Chainable Assertions**: All methods support fluent chaining for readable test code
+- **Chainable Assertions**: Assertions on a pipeline result return the result, so you can chain them
 
 ## Usage
 
 ### Basic Pipeline Execution Assertions
 
-```csharp
-using NPipeline.Extensions.Testing.AwesomeAssertions;
-using AwesomeAssertions;
+Run a pipeline with `PipelineTestHarness<TPipeline>`, and then assert on the result:
 
-// Execute a pipeline
+```csharp
+using NPipeline.Extensions.Testing;
+using NPipeline.Extensions.Testing.AwesomeAssertions;
+
 var result = await new PipelineTestHarness<MyPipeline>().RunAsync();
 
-// Assert successful execution
-Expect(result).ToBeSuccessful()
-    .ToHaveNoErrors()
-    .ToCompleteWithin(TimeSpan.FromSeconds(5));
+result.ShouldBeSuccessful()
+    .ShouldHaveNoErrors()
+    .ShouldCompleteWithin(TimeSpan.FromSeconds(5));
+```
 
-// Assert failed execution
-Expect(result).ToFail()
-    .ToHaveErrorCount(1)
-    .ToHaveErrorOfType<InvalidOperationException>();
+`RunAsync` doesn't throw when the pipeline fails. The result contains the error instead:
+
+```csharp
+var result = await new PipelineTestHarness<FailingPipeline>().RunAsync();
+
+result.ShouldFail()
+    .ShouldHaveErrorCount(1);
+```
+
+To assert on the exception that a node threw, call `CaptureErrors`. It records each error and, by default, skips the item that caused it, so the run still
+succeeds:
+
+```csharp
+var result = await new PipelineTestHarness<FailingPipeline>()
+    .CaptureErrors()
+    .RunAsync();
+
+result.ShouldBeSuccessful()
+    .ShouldHaveErrorCount(1)
+    .ShouldHaveErrorOfType<InvalidOperationException>();
 ```
 
 ### In-Memory Sink Assertions
 
-```csharp
-using NPipeline.Extensions.Testing.AwesomeAssertions;
+Get the in-memory sink from the result, and then assert on the items that it received. These methods don't return a value, so call each one separately:
 
-// Create an in-memory sink for testing
-var sink = new InMemorySinkNode<int>();
+```csharp
+var sink = result.GetSink<InMemorySinkNode<int>>();
 
 // Assert on received items
-Expect(sink).ToHaveReceived(5);
-Expect(sink).ToContain(42);
-Expect(sink).Not.ToContain(99);
+sink.ShouldHaveReceived(5);
+sink.ShouldContain(42);
+sink.ShouldNotContain(99);
 
 // Assert with predicates
-Expect(sink).ToContain(x => x > 10);
-Expect(sink).ToOnlyContain(x => x >= 0);
+sink.ShouldContain(x => x > 10);
+sink.ShouldOnlyContain(x => x >= 0);
 ```
 
 ### Complete Test Example
 
+This example defines a pipeline and tests it with [xUnit](https://xunit.net/):
+
 ```csharp
+using NPipeline.Extensions.Testing;
 using NPipeline.Extensions.Testing.AwesomeAssertions;
-using AwesomeAssertions;
+using NPipeline.Pipeline;
+using Xunit;
 
-[Fact]
-public async Task Pipeline_Should_Process_Data_Correctly()
+public class DoublingPipeline : IPipelineDefinition
 {
-    // Arrange
-    var source = new InMemorySourceNode<int>([1, 2, 3, 4, 5]);
-    var transform = new TransformNode<int, int>(x => x * 2);
-    var sink = new InMemorySinkNode<int>();
+    public void Define(PipelineBuilder builder, PipelineContext context)
+    {
+        var source = builder.AddInMemorySource("numbers", new[] { 1, 2, 3, 4, 5 });
+        var transform = builder.AddTransform<int, int>(x => x * 2, "double");
+        var sink = builder.AddInMemorySink<int>("results");
 
-    var pipeline = PipelineBuilder.Create()
-        .AddSource(source)
-        .AddNode(transform)
-        .AddSink(sink)
-        .Build();
+        builder.Connect(source, transform);
+        builder.Connect(transform, sink);
+    }
+}
 
-    // Act
-    var result = await new PipelineTestHarness<MyPipeline>().RunAsync();
+public class DoublingPipelineTests
+{
+    [Fact]
+    public async Task Pipeline_Should_Process_Data_Correctly()
+    {
+        var result = await new PipelineTestHarness<DoublingPipeline>().RunAsync();
 
-    // Assert
-    Expect(result).ToBeSuccessful()
-        .ToHaveNoErrors()
-        .ToCompleteWithin(TimeSpan.FromSeconds(1));
+        result.ShouldBeSuccessful()
+            .ShouldHaveNoErrors()
+            .ShouldCompleteWithin(TimeSpan.FromSeconds(5));
 
-    Expect(sink).ToHaveReceived(5)
-        .ToContain(2)
-        .ToContain(10)
-        .ToOnlyContain(x => x > 0);
+        var sink = result.GetSink<InMemorySinkNode<int>>();
+        sink.ShouldHaveReceived(5);
+        sink.ShouldContain(2);
+        sink.ShouldContain(10);
+        sink.ShouldOnlyContain(x => x > 0);
+    }
 }
 ```
 

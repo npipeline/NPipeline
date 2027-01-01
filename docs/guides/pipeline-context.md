@@ -35,6 +35,26 @@ Pass the context when running:
 await runner.RunAsync<MyPipeline>(context, cancellationToken);
 ```
 
+### Create a new context for each run
+
+A context holds the state of one run: its IDs, node outcomes, resolved sinks, and the resources to dispose. Running a pipeline with a context that was already used throws an `InvalidOperationException` ([NP0429](../reference/error-codes.md)), whether the earlier run succeeded, failed, or is still in progress.
+
+To run a pipeline several times, create the context inside the loop. The runner can be shared:
+
+```csharp
+var runner = PipelineRunner.Create();
+
+foreach (var region in regions)
+{
+    await using var context = new PipelineContext(
+        PipelineContextConfiguration.WithParameters(new Dictionary<string, object> { ["region"] = region }));
+
+    await runner.RunAsync<MyPipeline>(context, cancellationToken);
+}
+```
+
+To share settings between runs, keep a `PipelineContextConfiguration` and create each context from it. To share data between runs, pass your own object as a parameter.
+
 ## Three Dictionaries
 
 PipelineContext exposes three `IDictionary<string, object>` collections with different purposes:

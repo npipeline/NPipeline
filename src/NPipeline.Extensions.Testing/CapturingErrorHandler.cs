@@ -11,7 +11,7 @@ namespace NPipeline.Extensions.Testing;
 /// </remarks>
 internal sealed class CapturingResiliencePolicy(
     IResiliencePolicy originalPolicy,
-    List<Exception> errors,
+    CapturedErrorList errors,
     ResilienceDecision decisionOnError = ResilienceDecision.Skip) : IResiliencePolicy
 {
     public async ValueTask<ResilienceDecision> DecideItemFailureAsync<TIn>(ItemFailure<TIn> failure, CancellationToken cancellationToken)

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using NPipeline.Configuration;
 using NPipeline.Execution;
 using NPipeline.Pipeline;
 using NPipeline.Reliability;
@@ -34,7 +33,7 @@ namespace NPipeline.Extensions.Testing;
 /// </remarks>
 public sealed class PipelineTestHarness<TPipeline> where TPipeline : IPipelineDefinition, new()
 {
-    private readonly List<Exception> _capturedErrors = new();
+    private readonly CapturedErrorList _capturedErrors = new();
     private readonly IPipelineRunner _pipelineRunner;
     private bool _captureErrors;
     private ResilienceDecision _errorHandlingDecision = ResilienceDecision.Skip;
@@ -58,7 +57,10 @@ public sealed class PipelineTestHarness<TPipeline> where TPipeline : IPipelineDe
     /// <summary>
     ///     Gets the list of errors that have been captured so far.
     /// </summary>
-    public IReadOnlyList<Exception> CapturedErrors => _capturedErrors.AsReadOnly();
+    /// <remarks>
+    ///     The list grows as the run captures errors, and is safe to read while the run is in progress.
+    /// </remarks>
+    public IReadOnlyList<Exception> CapturedErrors => _capturedErrors;
 
     /// <summary>
     ///     Adds or updates a parameter in the pipeline context.
@@ -132,46 +134,21 @@ public sealed class PipelineTestHarness<TPipeline> where TPipeline : IPipelineDe
     /// <summary>
     ///     Runs the pipeline and returns the execution result.
     /// </summary>
-    /// <param name="cancellationToken">A cancellation token to observe. If provided, overrides the context's token.</param>
+    /// <param name="cancellationToken">A cancellation token to observe, in addition to the context's own token.</param>
     /// <returns>A result object containing success status, duration, errors, and the execution context.</returns>
+    /// <remarks>
+    ///     Create a new harness for each run. The run uses <see cref="Context" /> itself, which is good for only one run,
+    ///     so a second call reports a failure (NP0429).
+    /// </remarks>
     public async Task<PipelineExecutionResult> RunAsync(CancellationToken cancellationToken = default)
     {
-        // Clear captured errors from previous runs to avoid polluting results
+        // A second call is refused, and its result should report only that.
         _capturedErrors.Clear();
 
-        var executionContext = Context;
-
-        // If error capturing is enabled or a cancellation token was provided, create a new context
-        if (_captureErrors || cancellationToken != default)
-        {
-            executionContext = new PipelineContext(
-                new PipelineContextConfiguration(
-                    CancellationToken: cancellationToken != default
-                        ? cancellationToken
-                        : Context.CancellationToken,
-                    Parameters: Context.Parameters,
-                    Items: Context.Items,
-                    Properties: Context.Properties,
-                    ResiliencePolicy: Context.ConfiguredResiliencePolicy,
-                    DeadLetterSink: Context.DeadLetterSink, // Preserve the dead-letter sink
-                    ErrorHandlerFactory: Context.ErrorHandlerFactory,
-                    LineageFactory: Context.Lineage.LineageFactory,
-                    ObservabilityFactory: Context.Observability.ObservabilityFactory,
-                    LoggerFactory: Context.Observability.LoggerFactory,
-                    Tracer: Context.Observability.Tracer));
-
-            // Preserve the ExecutionObserver from the original context
-            executionContext.Observability.ExecutionObserver = Context.Observability.ExecutionObserver;
-
-            // Wrap whichever policy the run resolves (a node's own, the pipeline's, or the context's), so errors are
-            // captured even when the pipeline registers its own policy, and that policy still runs first.
-            if (_captureErrors)
-            {
-                var captured = _capturedErrors;
-                var decision = _errorHandlingDecision;
-                executionContext.ResiliencePolicyOverride = policy => new CapturingResiliencePolicy(policy, captured, decision);
-            }
-        }
+        // Wrap whichever policy the run resolves (a node's own, the pipeline's, or the context's), so errors are
+        // captured even when the pipeline registers its own policy, and that policy still runs first.
+        if (_captureErrors)
+            Context.ResiliencePolicyOverride = policy => new CapturingResiliencePolicy(policy, _capturedErrors, _errorHandlingDecision);
 
         var stopwatch = Stopwatch.StartNew();
         var success = true;
@@ -179,7 +156,7 @@ public sealed class PipelineTestHarness<TPipeline> where TPipeline : IPipelineDe
 
         try
         {
-            await _pipelineRunner.RunAsync<TPipeline>(executionContext).ConfigureAwait(false);
+            await _pipelineRunner.RunAsync(new TPipeline(), Context, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -194,10 +171,10 @@ public sealed class PipelineTestHarness<TPipeline> where TPipeline : IPipelineDe
         // Combine any captured errors with uncaught exceptions
         List<Exception> allErrors =
         [
-            .. _capturedErrors,
+            .. _capturedErrors.ToArray(),
             .. uncaughtErrors,
         ];
 
-        return new PipelineExecutionResult(success, stopwatch.Elapsed, allErrors, executionContext);
+        return new PipelineExecutionResult(success, stopwatch.Elapsed, allErrors, Context);
     }
 }

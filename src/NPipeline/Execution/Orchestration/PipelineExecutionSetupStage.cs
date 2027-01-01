@@ -72,7 +72,6 @@ internal sealed class PipelineExecutionSetupStage(
     private static void ApplyResilienceOptions(PipelineGraph graph, PipelineContext context)
     {
         var execution = context.ExecutionConfiguration;
-        execution.ResetResilienceOptions();
         execution.Resilience = graph.ErrorHandling.Resilience ?? PipelineResilienceOptions.None;
 
         if (graph.ErrorHandling.NodeResilience is { Count: > 0 } nodeResilience)
@@ -112,6 +111,7 @@ internal sealed class PipelineExecutionSetupStage(
         var lineage = context.Lineage;
 
         lineage.LineageSink = runtimeBinding.LineageSink;
+        lineage.AppliedSinkDecorator = runtimeBinding.AppliedLineageSinkDecorator;
         lineage.PipelineLineageSink = runtimeBinding.PipelineLineageSink;
         lineage.LineageCollector = runtimeBinding.LineageCollector;
         context.ExecutionConfiguration.ResiliencePolicy = context.ApplyResiliencePolicyOverride(null, runtimeBinding.ResiliencePolicy);

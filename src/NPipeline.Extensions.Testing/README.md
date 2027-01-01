@@ -29,189 +29,223 @@ dotnet add package NPipeline.Extensions.Testing
 - **Assertion Helpers**: Utilities to verify pipeline behavior, output, and performance characteristics
 - **Pipeline Testing Utilities**: Specialized classes for running pipelines in test scenarios and capturing results
 - **Error Simulation**: Components to simulate errors and test error handling behavior
-- **Performance Testing**: Built-in timing and metrics collection for performance validation
+- **Performance Testing**: The duration of each run, with an assertion for a time limit
 
 ## Usage Examples
 
+These examples use [xUnit](https://xunit.net/) and the assertion helpers in this package. To write assertions in the style of AwesomeAssertions or
+FluentAssertions instead, add `NPipeline.Extensions.Testing.AwesomeAssertions` or `NPipeline.Extensions.Testing.FluentAssertions`.
+
+The first example shows its `using` directives. Some of the later ones also need `NPipeline.Execution`, `NPipeline.Nodes`, or `NPipeline.Reliability`.
+
 ### Basic Pipeline Testing
+
+`PipelineTestHarness<TPipeline>` runs a pipeline definition and returns a result that you can assert on:
 
 ```csharp
 using NPipeline.Extensions.Testing;
+using NPipeline.Pipeline;
 using Xunit;
 
-public class MyPipelineTests
+public class GreetingPipeline : IPipelineDefinition
+{
+    public void Define(PipelineBuilder builder, PipelineContext context)
+    {
+        var names = (string[])context.Parameters["names"];
+
+        var source = builder.AddInMemorySource("names", names);
+        var greet = builder.AddTransform<string, string>(name => $"Hello, {name}", "greet");
+        var sink = builder.AddInMemorySink<string>("greetings");
+
+        builder.Connect(source, greet);
+        builder.Connect(greet, sink);
+    }
+}
+
+public class GreetingPipelineTests
 {
     [Fact]
-    public async Task MyPipeline_ShouldProcessDataCorrectly()
+    public async Task GreetsEveryName()
     {
-        // Arrange
-        var testData = new List<string> { "item1", "item2", "item3" };
-
-        // Act
-        var result = await new PipelineTestHarness<MyProcessingPipeline>()
-            .WithParameter("inputData", testData)
-            .CaptureErrors()
+        var result = await new PipelineTestHarness<GreetingPipeline>()
+            .WithParameter("names", new[] { "Ana", "Ben" })
             .RunAsync();
 
-        // Assert
-        result.Success.Should().BeTrue();
-        result.Errors.Should().BeEmpty();
-        result.Duration.Should().BeLessThan(TimeSpan.FromSeconds(1));
+        result.AssertSuccess();
+
+        // The sink doesn't keep items in order, so sort them before you compare.
+        var sink = result.GetSink<InMemorySinkNode<string>>();
+        Assert.Equal(new[] { "Hello, Ana", "Hello, Ben" }, sink.Items.Order());
     }
 }
 ```
 
 ### In-Memory Node Usage
 
+If you add an in-memory source without items, it reads them from the context. This lets each test supply its own data:
+
 ```csharp
-// Using InMemorySourceNode for test data
-var sourceData = new List<int> { 1, 2, 3, 4, 5 };
-var source = new InMemorySourceNode<int>(sourceData);
+public class LabelPipeline : IPipelineDefinition
+{
+    public void Define(PipelineBuilder builder, PipelineContext context)
+    {
+        var source = builder.AddInMemorySource<int>("numbers");
+        var label = builder.AddTransform<int, string>(number => $"Processed: {number}", "label");
+        var sink = builder.AddInMemorySink<string>("labels");
 
-// Using InMemorySinkNode to capture results
-var sink = new InMemorySinkNode<string>();
+        builder.Connect(source, label);
+        builder.Connect(label, sink);
+    }
+}
+```
 
-// Build pipeline with test nodes
-var pipeline = PipelineBuilder
-    .Start.With(source)
-    .Then.Transform<int, string>(item => $"Processed: {item}")
-    .End.With(sink)
-    .Build();
+The in-memory nodes also work without the harness. This example runs the pipeline with a `PipelineRunner`:
 
-// Execute pipeline
-await PipelineRunner.Create().RunAsync(pipeline);
+```csharp
+await using var context = new PipelineContext();
+context.SetSourceData(new[] { 1, 2, 3, 4, 5 });
 
-// Verify results
-sink.Items.Should().HaveCount(5);
-sink.Items.Should().Contain("Processed: 3");
+await PipelineRunner.Create().RunAsync<LabelPipeline>(context);
+
+var sink = context.GetSink<InMemorySinkNode<string>>();
+Assert.Equal(5, sink.Items.Count);
+Assert.Contains("Processed: 3", sink.Items);
 ```
 
 ### Test Harness Setup
 
+Configure the run with the harness's fluent methods. Create a new harness for each run:
+
 ```csharp
-// Advanced test harness configuration
-var result = await new PipelineTestHarness<ComplexPipeline>()
+var result = await new PipelineTestHarness<OrderPipeline>()
     .WithParameter("batchSize", 100)
     .WithParameter("timeout", TimeSpan.FromSeconds(30))
     .WithContextItem("testMode", true)
-    .WithExecutionObserver(new TestExecutionObserver())
-    .CaptureErrors(PipelineErrorDecision.ContinueWithoutNode)
-    .RunAsync();
-
-// Detailed assertions
-result.Success.Should().BeTrue();
-result.Context.Items["processedCount"].Should().Be(42);
-result.Context.Metrics["totalDuration"].Should().BeLessThan(5000);
+    .WithExecutionObserver(observer)
+    .CaptureErrors(ResilienceDecision.Skip)
+    .RunAsync(cancellationToken);
 ```
+
+`CaptureErrors` records each item and node error, and applies the decision that you pass to it. The default is `Skip`. The decision replaces the one from the
+pipeline's own resilience policy.
 
 ### Assertion Examples
 
+The assertion methods return the result, so you can chain them. In this example, `ParsePipeline` converts strings to numbers:
+
 ```csharp
-// Using PipelineExecutionResultExtensions for assertions
-result.Should().Succeed();
-result.Should().CompleteWithin(TimeSpan.FromSeconds(5));
-result.Should().HaveNoErrors();
+var result = await new PipelineTestHarness<ParsePipeline>()
+    .WithParameter("values", new[] { "1", "not a number", "3" })
+    .CaptureErrors()
+    .RunAsync();
 
-// Accessing captured errors for detailed validation
-if (!result.Success)
-{
-    result.Errors.Should().Contain(e => e.Message.Contains("expected error"));
-    result.Errors.Should().HaveCount(1);
-}
+// The invalid item is recorded and skipped, so the run still succeeds.
+result.AssertSuccess()
+    .AssertErrorCount(1)
+    .AssertErrorOfType<FormatException>()
+    .AssertCompletedWithin(TimeSpan.FromSeconds(5));
+```
 
-// Verifying pipeline metrics
-result.Context.Metrics.Should().ContainKey("itemsProcessed");
-result.Context.Metrics["itemsProcessed"].Should().BeGreaterThan(0);
+`RunAsync` doesn't throw when the pipeline fails. The result contains the error instead:
+
+```csharp
+var result = await new PipelineTestHarness<ParsePipeline>()
+    .WithParameter("values", new[] { "not a number" })
+    .RunAsync();
+
+result.AssertFailure();
+Assert.Single(result.Errors);
 ```
 
 ## Testing Patterns
 
-### Unit Testing Pipelines
+### Unit Testing Nodes
 
-For unit testing individual pipeline components:
+To test a node on its own, call it directly:
 
 ```csharp
-public class TransformNodeTests
+public class WordLengthNode : TransformNode<string, int>
+{
+    public override ValueTask<int> TransformAsync(string item, PipelineContext context, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(item.Length);
+}
+
+public class WordLengthNodeTests
 {
     [Fact]
-    public async Task CustomTransform_ShouldApplyLogicCorrectly()
+    public async Task ReturnsTheLengthOfTheWord()
     {
-        // Arrange
-        var mockTransform = new MockNode<string, int>((input, context, token) =>
-        {
-            return Task.FromResult(input.Length);
-        });
+        var node = new WordLengthNode();
 
-        var source = new InMemorySourceNode<string>(new[] { "short", "medium", "very long" });
-        var sink = new InMemorySinkNode<int>();
+        var length = await node.TransformAsync("medium", new PipelineContext(), CancellationToken.None);
 
-        // Act
-        var pipeline = PipelineBuilder
-            .Start.With(source)
-            .Then.With(mockTransform)
-            .End.With(sink)
-            .Build();
-
-        await PipelineRunner.Create().RunAsync(pipeline);
-
-        // Assert
-        sink.Items.Should().BeEquivalentTo(new[] { 5, 6, 9 });
+        Assert.Equal(6, length);
     }
 }
 ```
 
 ### Integration Testing
 
-For testing complete pipeline flows:
+To test a complete pipeline without its external systems, replace the nodes that use them. Supply each replacement through the context, under the ID of the node
+that it replaces. A node's ID is the sanitized, lowercase form of its name:
 
 ```csharp
-public class PipelineIntegrationTests
+[Fact]
+public async Task SavesEveryOrder()
 {
-    [Fact]
-    public async Task EndToEndPipeline_ShouldProcessRealWorldData()
-    {
-        // Arrange
-        var testData = LoadTestData();
-        var pipeline = new DataProcessingPipeline();
+    var database = new InMemorySinkNode<Order>();
 
-        // Act
-        var result = await new PipelineTestHarness<DataProcessingPipeline>()
-            .WithParameter("dataSource", testData)
-            .CaptureErrors()
-            .RunAsync();
+    var context = new PipelineContext();
+    var replacements = context.NodeEnvironment.PreconfiguredNodeInstances;
+    replacements["orders"] = new InMemorySourceNode<Order>(new[] { new Order(1), new Order(2) });
+    replacements["enrich"] = new MockNode<Order, Order>((order, _, _) => Task.FromResult(order with { Customer = "Test" }));
+    replacements["database"] = database;
 
-        // Assert
-        result.Should().Succeed();
-        result.Context.GetSink<ProcessedDataSink>().Items.Should().HaveCount(testData.Count);
-        result.Context.Metrics["processingRate"].Should().BeGreaterThan(100); // items per second
-    }
+    var result = await new PipelineTestHarness<OrderPipeline>(context).RunAsync();
+
+    result.AssertSuccess();
+    Assert.Equal(2, database.Items.Count);
+    Assert.All(database.Items, order => Assert.Equal("Test", order.Customer));
+}
+```
+
+To test how the pipeline handles a failure, replace a node with an `ExceptionThrowingNode`:
+
+```csharp
+[Fact]
+public async Task FailsWhenEnrichmentTimesOut()
+{
+    var context = new PipelineContext();
+    var replacements = context.NodeEnvironment.PreconfiguredNodeInstances;
+    replacements["orders"] = new InMemorySourceNode<Order>(new[] { new Order(1) });
+    replacements["enrich"] = new ExceptionThrowingNode<Order>(new TimeoutException());
+    replacements["database"] = new InMemorySinkNode<Order>();
+
+    var result = await new PipelineTestHarness<OrderPipeline>(context).RunAsync();
+
+    result.AssertFailure();
 }
 ```
 
 ### Performance Testing
 
-For validating performance characteristics:
+Each result includes the duration of the run. Test machines vary in speed, so set limits with plenty of room:
 
 ```csharp
-public class PerformanceTests
+[Fact]
+public async Task HandlesALargeVolume()
 {
-    [Fact]
-    public async Task Pipeline_ShouldHandleLargeVolumeEfficiently()
-    {
-        // Arrange
-        var largeDataSet = GenerateTestData(10000);
+    var names = Enumerable.Range(1, 10_000).Select(i => $"Name {i}").ToArray();
 
-        // Act
-        var result = await new PipelineTestHarness<HighVolumePipeline>()
-            .WithParameter("inputData", largeDataSet)
-            .RunAsync();
+    var result = await new PipelineTestHarness<GreetingPipeline>()
+        .WithParameter("names", names)
+        .RunAsync();
 
-        // Assert
-        result.Should().Succeed();
-        result.Duration.Should().BeLessThan(TimeSpan.FromSeconds(10));
-        result.Context.Metrics["throughput"].Should().BeGreaterThan(1000); // items per second
-        result.Context.Metrics["memoryUsage"].Should().BeLessThan(100 * 1024 * 1024); // 100MB
-    }
+    result.AssertSuccess()
+        .AssertCompletedWithin(TimeSpan.FromSeconds(10));
+
+    var itemsPerSecond = names.Length / result.Duration.TotalSeconds;
+    Assert.True(itemsPerSecond > 1_000, $"Processed {itemsPerSecond:N0} items per second.");
 }
 ```
 

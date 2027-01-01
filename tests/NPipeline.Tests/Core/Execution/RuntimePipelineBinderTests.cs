@@ -441,7 +441,7 @@ public sealed class RuntimePipelineBinderTests
         var result = await _binder.BindAsync(graph, context);
 
         // Assert - created by the default factory, which hands ownership to the caller, so the run disposes it.
-        // It is not tied to the context, which a caller may reuse for many runs.
+        // Disposing the context alone does not release it.
         _ = result.DeadLetterSink.Should().BeOfType<DisposableDeadLetterSink>();
         result.RunOwnedInstances.Should().ContainSingle().Which.Should().BeSameAs(result.DeadLetterSink);
         await context.DisposeAsync();
@@ -559,19 +559,17 @@ public sealed class RuntimePipelineBinderTests
     }
 
     [Fact]
-    public async Task RunAsync_DeadLetterSinkCreatedFromType_IsDisposedByEachRunOfAReusedContext()
+    public async Task RunAsync_DeadLetterSinkCreatedFromType_IsDisposedWhenTheRunEnds()
     {
-        // Arrange - a long-lived context reused for several runs must not accumulate one sink per run.
+        // Arrange
         DisposableDeadLetterSink.Disposed = 0;
         await using var context = new PipelineContext();
-        var runner = PipelineRunner.Create();
 
         // Act
-        await runner.RunAsync<DeadLetterSinkPipelineDefinition>(context);
-        await runner.RunAsync<DeadLetterSinkPipelineDefinition>(context);
+        await PipelineRunner.Create().RunAsync<DeadLetterSinkPipelineDefinition>(context);
 
-        // Assert - released by each run, before the context is disposed
-        DisposableDeadLetterSink.Disposed.Should().Be(2);
+        // Assert - released by the run, before the context is disposed
+        DisposableDeadLetterSink.Disposed.Should().Be(1);
     }
 
     [Fact]

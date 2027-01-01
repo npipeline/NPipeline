@@ -17,7 +17,6 @@ namespace NPipeline.Benchmarks.Benchmarks;
 [RankColumn]
 public class BranchBenchmarks
 {
-    private PipelineContext _ctx = null!;
     private PipelineRunner _runner = null!;
 
     [Params(10_000, 50_000)]
@@ -35,17 +34,21 @@ public class BranchBenchmarks
     public void Setup()
     {
         _runner = PipelineRunner.Create();
+    }
 
-        _ctx = PipelineContext.CreateDefault();
-        _ctx.Parameters["count"] = ItemCount;
-        _ctx.Parameters["slowDelayMicros"] = SlowSinkDelayMicros;
-        _ctx.Parameters["branchCap"] = PerSubscriberCapacity;
+    private PipelineContext NewContext()
+    {
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["count"] = ItemCount;
+        context.Parameters["slowDelayMicros"] = SlowSinkDelayMicros;
+        context.Parameters["branchCap"] = PerSubscriberCapacity;
+        return context;
     }
 
     [Benchmark(Description = "Branch: Single Transform -> Two Sinks (fast+slow)")]
     public async Task RunBranch()
     {
-        await _runner.RunAsync<BranchingPipeline>(_ctx);
+        await _runner.RunAsync<BranchingPipeline>(NewContext());
     }
 
     private sealed class BranchingPipeline : IPipelineDefinition

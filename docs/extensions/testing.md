@@ -36,11 +36,11 @@ result.ShouldHaveNoErrors();
 ### Configuration Methods
 
 ```csharp
-harness.WithParameter("key", value)          // set context parameter
-harness.WithParameters(dictionary)            // set multiple parameters
-harness.WithContextItem("key", value)         // set context item
-harness.WithExecutionObserver(observer)       // attach observer
-harness.CaptureErrors(ResilienceDecision.Skip) // capture errors instead of throwing
+harness.WithParameter("key", value);            // set context parameter
+harness.WithParameters(dictionary);             // set multiple parameters
+harness.WithContextItem("key", value);          // set context item
+harness.WithExecutionObserver(observer);        // attach observer
+harness.CaptureErrors(ResilienceDecision.Skip); // record item and node errors, and apply this decision to them
 ```
 
 ### PipelineExecutionResult
@@ -59,68 +59,81 @@ harness.CaptureErrors(ResilienceDecision.Skip) // capture errors instead of thro
 Provides items from a collection as a source stream:
 
 ```csharp
-var source = builder.AddInMemorySource(new[]
+var source = builder.AddInMemorySource("test-source", new[]
 {
     new Order { Id = 1, Amount = 100 },
     new Order { Id = 2, Amount = 200 }
-}, "test-source");
+});
 ```
 
 ### InMemorySinkNode\<T>
 
-Captures all items written to a sink for inspection:
+Captures all items written to a sink for inspection. `Items` doesn't keep them in order:
 
 ```csharp
 var sink = builder.AddInMemorySink<Order>("test-sink");
 
-// After pipeline runs...
-var items = context.GetInMemorySink<Order>().Items;
+// After the pipeline runs:
+var items = context.GetSink<InMemorySinkNode<Order>>().Items;
 ```
 
 ### MockNode\<TIn, TOut>
 
-Injects custom transform logic for testing:
+Injects custom transform logic for testing. Add the node by type, then register the instance to use for it:
 
 ```csharp
-var mock = builder.AddMockNode<Order, EnrichedOrder>(
+var mock = builder.AddTransform<MockNode<Order, EnrichedOrder>, Order, EnrichedOrder>("mock-enrich");
+
+builder.AddPreconfiguredNodeInstance(mock.Id, new MockNode<Order, EnrichedOrder>(
     (order, ctx, ct) => Task.FromResult(new EnrichedOrder
     {
         Id = order.Id,
         Total = order.Amount * 1.1m
-    }),
-    "mock-enrich");
+    })));
 ```
 
-### PassThroughTransformNode\<T>
+### PassThroughTransformNode\<TIn, TOut>
 
-No-op transform for pipeline structure testing:
+Passes each item through unchanged, or converts it if the types differ. Use it to test pipeline structure:
 
 ```csharp
-var pass = builder.AddPassThrough<Order>("pass");
+var pass = builder.AddPassThroughTransform<Order, Order>("pass");
 ```
 
 ## Builder Extensions
 
 ```csharp
-builder.AddInMemorySource<T>(items, name?)        // IEnumerable<T> → source
-builder.AddInMemorySourceNode<T>(items, name?)     // alias
-builder.AddMockNode<TIn, TOut>(transformLogic, name?)
-builder.AddInMemorySink<T>(name?)
-builder.AddPassThrough<T>(name?)
+// Source that emits the given items
+builder.AddInMemorySource<T>(items);
+builder.AddInMemorySource<T>(name, items);
+
+// Source that emits the items set with context.SetSourceData(...)
+builder.AddInMemorySource<T>();
+builder.AddInMemorySource<T>(name);
+
+// Transform that passes items through
+builder.AddPassThroughTransform<TIn, TOut>();
+builder.AddPassThroughTransform<TIn, TOut>(name);
+
+// Sink that collects items. Pass the context to make the sink available from it before the run.
+builder.AddInMemorySink<T>();
+builder.AddInMemorySink<T>(name);
+builder.AddInMemorySink<T>(context);
+builder.AddInMemorySink<T>(name, context);
 ```
 
 ## Context Extensions
 
 ```csharp
-// Retrieve in-memory sink from context
-var sink = context.GetInMemorySink<Order>();
+// Before the run: supply the items for a source that was added without any
+context.SetSourceData(orders);
 
-// Safe try-get
-if (context.TryGetInMemorySink<Order>(out var sink))
-{
-    // ...
-}
+// After the run: retrieve the in-memory sink
+var sink = context.GetSink<InMemorySinkNode<Order>>();
 ```
+
+If the context has no matching sink, `GetSink` throws an `InvalidOperationException`. To read the sink from a harness
+result, call `result.GetSink<InMemorySinkNode<Order>>()`.
 
 ### Replacing a node with a test double
 
@@ -130,36 +143,56 @@ sanitized, lower-case form of its name):
 ```csharp
 var context = new PipelineContext();
 context.NodeEnvironment.PreconfiguredNodeInstances["order-sink"] = new InMemorySinkNode<Order>();
+
+var result = await new PipelineTestHarness<OrderPipeline>(context)
+    .CaptureErrors()
+    .RunAsync();
 ```
 
-The run owns an instance supplied this way and disposes it when the run ends. Create a new instance for each run: an
-instance reused across runs is already disposed the second time. An id that matches no node fails the build.
+The run owns an instance supplied this way and disposes it when the run ends. Create a new instance with each context:
+one used again in a later run is already disposed. An id that matches no node fails the build.
 
 ## Testing Nodes with DI Dependencies
 
-Use a mocking framework (e.g., Moq) to inject dependencies:
+To run a pipeline whose nodes take services from a container, register a mock in place of the real service. Then give the
+harness a runner and a context from that container. This example uses [Moq](https://github.com/devlooped/moq) and the
+[dependency injection extension](dependency-injection.md):
 
 ```csharp
 [Fact]
-public async Task EmailNode_SendsNotification()
+public async Task NotificationPipeline_SendsEmail()
 {
-    var mockEmailService = new Mock<IEmailService>();
-    mockEmailService
+    var emailService = new Mock<IEmailService>();
+    emailService
         .Setup(s => s.SendAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
         .ReturnsAsync(true);
 
-    var node = new EmailNotificationNode(mockEmailService.Object);
+    var services = new ServiceCollection();
+    services.AddLogging();
+    services.AddNPipeline(typeof(NotificationPipeline).Assembly);
+    services.AddSingleton(emailService.Object);
 
-    var result = await new PipelineTestHarness<NotificationPipeline>()
-        .WithServiceOverride<IEmailService>(mockEmailService.Object)
+    await using var provider = services.BuildServiceProvider();
+    await using var scope = provider.CreateAsyncScope();
+    var runner = scope.ServiceProvider.GetRequiredService<IPipelineRunner>();
+    await using var context = scope.ServiceProvider.CreatePipelineContext();
+
+    var result = await new PipelineTestHarness<NotificationPipeline>(context, runner)
         .RunAsync();
 
     result.ShouldBeSuccessful();
-    mockEmailService.Verify(
+    emailService.Verify(
         s => s.SendAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
         Times.AtLeastOnce);
 }
 ```
+
+If the test also calls your app's own registration code, register the mock after it, because the container uses the last
+registration of a service.
+
+Without a container, pass the mock to the node's constructor. You can then
+[call the node directly](../testing/testing-pipelines.md#unit-testing-a-node), or
+[use it in place of the pipeline's own node](#replacing-a-node-with-a-test-double).
 
 ## Testing Error Handling
 
@@ -180,7 +213,7 @@ public async Task Pipeline_CapturesFormatErrors()
         .CaptureErrors()
         .RunAsync();
 
-    result.ShouldHaveCapturedErrors(1);
+    result.ShouldHaveErrorCount(1);
     result.Errors[0].Should().BeOfType<FormatException>();
 }
 
@@ -215,7 +248,7 @@ public async Task OrderValidation_ChecksAmount(decimal amount, bool shouldPass)
     if (shouldPass)
         result.ShouldBeSuccessful();
     else
-        result.ShouldHaveCapturedErrors(1);
+        result.ShouldHaveErrorCount(1);
 }
 ```
 
@@ -239,8 +272,9 @@ sink.ShouldOnlyContain(o => o.Amount > 0);
 result.ShouldBeSuccessful();
 result.ShouldFail();
 result.ShouldHaveNoErrors();
-result.ShouldHaveCapturedErrors(3);
-result.ShouldHaveExecutedInUnder(TimeSpan.FromSeconds(5));
+result.ShouldHaveErrorCount(3);
+result.ShouldHaveErrorOfType<FormatException>();
+result.ShouldCompleteWithin(TimeSpan.FromSeconds(5));
 ```
 
 All result assertions return `PipelineExecutionResult` for fluent chaining:
@@ -248,7 +282,7 @@ All result assertions return `PipelineExecutionResult` for fluent chaining:
 ```csharp
 result.ShouldBeSuccessful()
       .ShouldHaveNoErrors()
-      .ShouldHaveExecutedInUnder(TimeSpan.FromSeconds(10));
+      .ShouldCompleteWithin(TimeSpan.FromSeconds(10));
 ```
 
 ## AwesomeAssertions

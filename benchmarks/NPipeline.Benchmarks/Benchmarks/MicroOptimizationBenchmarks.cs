@@ -18,7 +18,6 @@ namespace NPipeline.Benchmarks.Benchmarks;
 [RankColumn]
 public class MicroOptimizationBenchmarks
 {
-    private PipelineContext _ctx = null!;
     private PipelineRunner _runner = null!;
 
     [Params(1_000, 10_000, 100_000)]
@@ -28,9 +27,13 @@ public class MicroOptimizationBenchmarks
     public void Setup()
     {
         _runner = PipelineRunner.Create();
+    }
 
-        _ctx = PipelineContext.CreateDefault();
-        _ctx.Parameters["count"] = ItemCount;
+    private PipelineContext NewContext()
+    {
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["count"] = ItemCount;
+        return context;
     }
 
     // ------------------------------------------------------------------------
@@ -40,13 +43,13 @@ public class MicroOptimizationBenchmarks
     [Benchmark(Description = "Strategy: Sequential execution")]
     public async Task Strategy_Sequential()
     {
-        await _runner.RunAsync<SequentialPipeline>(_ctx);
+        await _runner.RunAsync<SequentialPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Strategy: Resilient execution")]
     public async Task Strategy_Resilient()
     {
-        await _runner.RunAsync<ResilientPipeline>(_ctx);
+        await _runner.RunAsync<ResilientPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------
@@ -72,13 +75,13 @@ public class MicroOptimizationBenchmarks
     [Benchmark(Description = "Memory: Sequential execution")]
     public async Task Memory_Sequential()
     {
-        await _runner.RunAsync<SequentialPipeline>(_ctx);
+        await _runner.RunAsync<SequentialPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Memory: Resilient execution")]
     public async Task Memory_Resilient()
     {
-        await _runner.RunAsync<ResilientPipeline>(_ctx);
+        await _runner.RunAsync<ResilientPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------

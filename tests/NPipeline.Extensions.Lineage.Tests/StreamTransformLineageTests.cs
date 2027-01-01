@@ -92,9 +92,9 @@ public sealed class StreamTransformLineageTests
     }
 
     [Fact]
-    public async Task ReusedContext_StartsEachRunWithItsOwnLineageState()
+    public async Task CompletedRun_ReleasesItsLineageState()
     {
-        // Arrange - the lineage state lives on the run, not in a process-wide registry keyed by pipeline id.
+        // Arrange
         var context = new PipelineContext();
         context.Items[LineageSinkKey] = new CollectingLineageSink();
 
@@ -106,12 +106,9 @@ public sealed class StreamTransformLineageTests
 
         // Act
         await runner.RunAsync<FilterPipeline>(context);
-        var firstRun = context.Lineage.Outcomes;
-        await runner.RunAsync<FilterPipeline>(context);
 
         // Assert
-        context.Lineage.Outcomes.Should().NotBeSameAs(firstRun);
-        firstRun.IsTracking("filter").Should().BeFalse("the first run released its state when it ended");
+        context.Lineage.Outcomes.IsTracking("filter").Should().BeFalse();
     }
 
     [Fact]

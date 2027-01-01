@@ -27,10 +27,12 @@ var result = await new PipelineTestHarness<MyPipeline>()
 | `WithParameter(key, value)` | Set a runtime parameter |
 | `WithParameters(dict)` | Set multiple parameters |
 | `WithContextItem(key, value)` | Set a shared context item |
-| `CaptureErrors()` | Install `CapturingErrorHandler` to collect exceptions |
-| `RunAsync()` | Execute the pipeline and return `PipelineExecutionResult` |
+| `CaptureErrors(decision)` | Record item and node errors, and apply `decision` to them (`Skip` by default) |
+| `RunAsync(cancellationToken)` | Execute the pipeline and return `PipelineExecutionResult`. The token is optional, and is observed in addition to the context's own. |
 | `Context` | Access the `PipelineContext` directly |
 | `CapturedErrors` | Exceptions captured by `CaptureErrors()` |
+
+The harness runs the pipeline with the context it was given, so everything you set on that context applies to the run. Create a new harness for each run, because a [context is for one run](../guides/pipeline-context.md#create-a-new-context-for-each-run).
 
 ## PipelineExecutionResult
 
@@ -73,9 +75,9 @@ context.SetSourceData<Order>(items, "id"); // by node ID
 Thread-safe sink that collects all received items:
 
 ```csharp
-var sink = context.GetSink<Result>();
-sink.Items;      // ConcurrentBag<T> of all received items
-sink.Completion; // Task that completes when the sink finishes
+var sink = context.GetSink<InMemorySinkNode<Result>>();
+var items = sink.Items;                // snapshot of the items received so far, in no particular order
+var allItems = await sink.Completion;  // the same, once the sink has finished
 ```
 
 ### MockNode\<TIn, TOut\>
@@ -101,16 +103,19 @@ var node = new ExceptionThrowingNode<Order>(new InvalidOperationException("test"
 |--------|-------------|
 | `context.SetSourceData<T>(items)` | Store items for `InMemorySourceNode<T>` |
 | `context.SetSourceData<T>(items, nodeId)` | Store items for a specific named node |
-| `context.GetSink<T>()` | Retrieve an `InMemorySinkNode<T>` from context |
+| `context.GetSink<InMemorySinkNode<T>>()` | Retrieve an `InMemorySinkNode<T>` from context |
 
 ## Capturing Utilities
 
-### CapturingErrorHandler
+### CaptureErrors
 
-Wraps a resilience policy to capture exceptions without changing pipeline behavior:
+Records each item and node error. The pipeline's own resilience policy still runs first, but the decision you pass to
+`CaptureErrors` (`Skip` by default) replaces the policy's decision:
 
 ```csharp
-harness.CaptureErrors(); // installs automatically
+harness.CaptureErrors(ResilienceDecision.Skip);
+await harness.RunAsync();
+
 var errors = harness.CapturedErrors;
 ```
 
@@ -120,7 +125,9 @@ var errors = harness.CapturedErrors;
 
 ```csharp
 var logger = new CapturingLogger();
-var entries = logger.Entries; // List<LogEntry>
+
+// After the code under test has used the logger:
+var entries = logger.LogEntries; // IReadOnlyList<LogEntry>
 entries.Should().Contain(e => e.LogLevel == LogLevel.Error);
 ```
 
@@ -133,7 +140,7 @@ Both AwesomeAssertions and FluentAssertions packages provide the same API:
 sink.ShouldHaveReceived<T>(count);
 sink.ShouldContain<T>(predicate);
 sink.ShouldContain<T>(item);
-sink.ShouldNotContain<T>(predicate);
+sink.ShouldNotContain<T>(item);
 sink.ShouldOnlyContain<T>(predicate);
 
 // Result assertions

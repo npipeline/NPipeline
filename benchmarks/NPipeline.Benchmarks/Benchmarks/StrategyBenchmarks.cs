@@ -15,8 +15,6 @@ namespace NPipeline.Benchmarks.Benchmarks;
 [RankColumn]
 public class StrategyBenchmarks
 {
-    private PipelineContext _ctx = null!;
-
     private PipelineRunner _runner = null!;
 
     [Params(10_000, 50_000)]
@@ -29,10 +27,14 @@ public class StrategyBenchmarks
     public void Setup()
     {
         _runner = PipelineRunner.Create();
+    }
 
-        _ctx = PipelineContext.CreateDefault();
-        _ctx.Parameters["count"] = ItemCount;
-        _ctx.Parameters["batchSize"] = BatchSize;
+    private PipelineContext NewContext()
+    {
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["count"] = ItemCount;
+        context.Parameters["batchSize"] = BatchSize;
+        return context;
     }
 
     // ------------------------------------------------------------------------
@@ -42,13 +44,13 @@ public class StrategyBenchmarks
     [Benchmark(Description = "Strategy: Sequential (source -> transform -> sink)")]
     public async Task Strategy_Sequential()
     {
-        await _runner.RunAsync<SequentialPipeline>(_ctx);
+        await _runner.RunAsync<SequentialPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Strategy: Resilient wrapper (source -> transform -> sink)")]
     public async Task Strategy_Resilient()
     {
-        await _runner.RunAsync<ResilientPipeline>(_ctx);
+        await _runner.RunAsync<ResilientPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------
@@ -58,7 +60,7 @@ public class StrategyBenchmarks
     [Benchmark(Description = "Batching: Batch -> Unbatch (batch size param)")]
     public async Task Batching_BatchThenUnbatch()
     {
-        await _runner.RunAsync<BatchUnbatchPipeline>(_ctx);
+        await _runner.RunAsync<BatchUnbatchPipeline>(NewContext());
     }
 
     private sealed class SequentialPipeline : IPipelineDefinition

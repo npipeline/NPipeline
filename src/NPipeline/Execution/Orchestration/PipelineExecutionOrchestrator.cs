@@ -1,6 +1,6 @@
 using System.Runtime.ExceptionServices;
+using NPipeline.Attributes;
 using NPipeline.DataFlow;
-using NPipeline.DataFlow.DataStreams;
 using NPipeline.Execution.Caching;
 using NPipeline.Execution.CircuitBreaking;
 using NPipeline.Graph;
@@ -81,12 +81,17 @@ internal sealed class PipelineExecutionOrchestrator : IPipelineExecutionOrchestr
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(createPipeline);
 
-        // Link the runner's token into the context's token for the whole run, cleanup included: node execution
+        // First, so that a context that was already used is refused before this run changes anything on it. The
+        // runner's token stays linked into the context's token for the whole run, cleanup included: node execution
         // observes the context's token, so this is what lets the caller's token stop a running pipeline.
-        using var runCancellation = context.LinkRunCancellation(cancellationToken);
+        using var run = context.BeginRun(cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(context.RunIdentity.PipelineName))
+            context.RunIdentity.PipelineName = PipelineAttributeHelper.GetPipelineName(definitionType);
+
         using var pipelineActivity = _observabilitySurface.BeginPipeline(definitionType, context);
         PipelineGraph? graph = null;
-        InitializeExecutionContext(context);
+        InitializeRunIdentity(context.RunIdentity);
 
         // Publish this runner's lineage module so the builder constructs adapters from the same instance that will
         // handle lineage at runtime.
@@ -184,13 +189,8 @@ internal sealed class PipelineExecutionOrchestrator : IPipelineExecutionOrchestr
         PipelineRunnerLogMessages.NodeObservabilityIgnored(logger, context.RunIdentity.PipelineName ?? definitionType.Name);
     }
 
-    private static void InitializeExecutionContext(PipelineContext context)
+    private static void InitializeRunIdentity(PipelineRunIdentityContext runIdentity)
     {
-        var runIdentity = context.RunIdentity;
-        var execution = context.ExecutionConfiguration;
-        var observability = context.Observability;
-        var nodeEnvironment = context.NodeEnvironment;
-
         runIdentity.PipelineStartTimeUtc = DateTime.UtcNow;
 
         if (runIdentity.PipelineId == Guid.Empty)
@@ -198,11 +198,5 @@ internal sealed class PipelineExecutionOrchestrator : IPipelineExecutionOrchestr
 
         if (runIdentity.RunId == Guid.Empty)
             runIdentity.RunId = Guid.NewGuid();
-
-        observability.ProcessedItemsCounter = new StatsCounter();
-        context.Lineage.ResetOutcomes();
-        execution.ResetResilienceOptions();
-        nodeEnvironment.NodeExecutionScopeRegistry.Clear();
-        nodeEnvironment.FailureOrigins.Clear();
     }
 }

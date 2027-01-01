@@ -22,14 +22,12 @@ public class RealWorldWorkloadBenchmarks
     // pipeline at a representative concurrency level; DOP scaling is swept separately by ParallelismScalingBenchmarks.
     private const int ParallelDegree = 4;
 
-    private PipelineContext _ctx = null!;
     private PipelineRunner _runner = null!;
 
     [GlobalSetup]
     public void Setup()
     {
         _runner = PipelineRunner.Create();
-        _ctx = PipelineContext.CreateDefault();
     }
 
     [Benchmark]
@@ -38,9 +36,10 @@ public class RealWorldWorkloadBenchmarks
     [Arguments(100_000)]
     public async Task CsvProcessingBenchmark(int recordCount)
     {
-        _ctx.Parameters["recordCount"] = recordCount;
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["recordCount"] = recordCount;
 
-        await _runner.RunAsync<CsvProcessingPipeline>(_ctx);
+        await _runner.RunAsync<CsvProcessingPipeline>(context);
     }
 
     [Benchmark]
@@ -49,9 +48,10 @@ public class RealWorldWorkloadBenchmarks
     [Arguments(100_000)]
     public async Task JsonProcessingBenchmark(int recordCount)
     {
-        _ctx.Parameters["recordCount"] = recordCount;
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["recordCount"] = recordCount;
 
-        await _runner.RunAsync<JsonProcessingPipeline>(_ctx);
+        await _runner.RunAsync<JsonProcessingPipeline>(context);
     }
 
     [Benchmark]
@@ -59,9 +59,10 @@ public class RealWorldWorkloadBenchmarks
     [Arguments(10_000)]
     public async Task CsvWithParallelProcessingBenchmark(int recordCount)
     {
-        _ctx.Parameters["recordCount"] = recordCount;
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["recordCount"] = recordCount;
 
-        await _runner.RunAsync<CsvParallelProcessingPipeline>(_ctx);
+        await _runner.RunAsync<CsvParallelProcessingPipeline>(context);
     }
 
     [Benchmark]
@@ -69,9 +70,10 @@ public class RealWorldWorkloadBenchmarks
     [Arguments(10_000)]
     public async Task JsonWithParallelProcessingBenchmark(int recordCount)
     {
-        _ctx.Parameters["recordCount"] = recordCount;
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["recordCount"] = recordCount;
 
-        await _runner.RunAsync<JsonParallelProcessingPipeline>(_ctx);
+        await _runner.RunAsync<JsonParallelProcessingPipeline>(context);
     }
 
     [Benchmark]
@@ -79,9 +81,10 @@ public class RealWorldWorkloadBenchmarks
     [Arguments(10_000)]
     public async Task MixedCsvJsonProcessingBenchmark(int recordCount)
     {
-        _ctx.Parameters["recordCount"] = recordCount;
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["recordCount"] = recordCount;
 
-        await _runner.RunAsync<MixedProcessingPipeline>(_ctx);
+        await _runner.RunAsync<MixedProcessingPipeline>(context);
     }
 
     // Data models

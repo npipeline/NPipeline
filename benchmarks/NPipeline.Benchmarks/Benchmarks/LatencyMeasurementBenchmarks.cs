@@ -17,7 +17,6 @@ namespace NPipeline.Benchmarks.Benchmarks;
 [RankColumn]
 public class LatencyMeasurementBenchmarks
 {
-    private PipelineContext _ctx = null!;
     private PipelineRunner _runner = null!;
 
     [Params(1_000, 10_000, 100_000)]
@@ -30,9 +29,14 @@ public class LatencyMeasurementBenchmarks
     public void Setup()
     {
         _runner = PipelineRunner.Create();
-        _ctx = PipelineContext.CreateDefault();
-        _ctx.Parameters["count"] = ItemCount;
-        _ctx.Parameters["delay"] = ProcessingDelayMs;
+    }
+
+    private PipelineContext NewContext()
+    {
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["count"] = ItemCount;
+        context.Parameters["delay"] = ProcessingDelayMs;
+        return context;
     }
 
     // ------------------------------------------------------------------------ 
@@ -42,19 +46,19 @@ public class LatencyMeasurementBenchmarks
     [Benchmark(Baseline = true, Description = "First-item latency measurement")]
     public async Task FirstItemLatency_Baseline()
     {
-        await _runner.RunAsync<FirstItemLatencyPipeline>(_ctx);
+        await _runner.RunAsync<FirstItemLatencyPipeline>(NewContext());
     }
 
     [Benchmark(Description = "First-item latency with batching")]
     public async Task FirstItemLatency_WithBatching()
     {
-        await _runner.RunAsync<FirstItemLatencyBatchedPipeline>(_ctx);
+        await _runner.RunAsync<FirstItemLatencyBatchedPipeline>(NewContext());
     }
 
     [Benchmark(Description = "First-item latency with parallelism")]
     public async Task FirstItemLatency_WithParallelism()
     {
-        await _runner.RunAsync<FirstItemLatencyParallelPipeline>(_ctx);
+        await _runner.RunAsync<FirstItemLatencyParallelPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 
@@ -64,19 +68,19 @@ public class LatencyMeasurementBenchmarks
     [Benchmark(Description = "P99 latency measurement")]
     public async Task P99Latency_Baseline()
     {
-        await _runner.RunAsync<P99LatencyPipeline>(_ctx);
+        await _runner.RunAsync<P99LatencyPipeline>(NewContext());
     }
 
     [Benchmark(Description = "P99 latency with batching")]
     public async Task P99Latency_WithBatching()
     {
-        await _runner.RunAsync<P99LatencyBatchedPipeline>(_ctx);
+        await _runner.RunAsync<P99LatencyBatchedPipeline>(NewContext());
     }
 
     [Benchmark(Description = "P99 latency with parallelism")]
     public async Task P99Latency_WithParallelism()
     {
-        await _runner.RunAsync<P99LatencyParallelPipeline>(_ctx);
+        await _runner.RunAsync<P99LatencyParallelPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 
@@ -86,13 +90,13 @@ public class LatencyMeasurementBenchmarks
     [Benchmark(Description = "End-to-end latency (simple pipeline)")]
     public async Task EndToEndLatency_Simple()
     {
-        await _runner.RunAsync<EndToEndLatencySimplePipeline>(_ctx);
+        await _runner.RunAsync<EndToEndLatencySimplePipeline>(NewContext());
     }
 
     [Benchmark(Description = "End-to-end latency (complex pipeline)")]
     public async Task EndToEndLatency_Complex()
     {
-        await _runner.RunAsync<EndToEndLatencyComplexPipeline>(_ctx);
+        await _runner.RunAsync<EndToEndLatencyComplexPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 
@@ -102,22 +106,25 @@ public class LatencyMeasurementBenchmarks
     [Benchmark(Description = "Latency under low load")]
     public async Task Latency_LowLoad()
     {
-        _ctx.Parameters["count"] = 100;
-        await _runner.RunAsync<LoadTestPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["count"] = 100;
+        await _runner.RunAsync<LoadTestPipeline>(context);
     }
 
     [Benchmark(Description = "Latency under medium load")]
     public async Task Latency_MediumLoad()
     {
-        _ctx.Parameters["count"] = 1000;
-        await _runner.RunAsync<LoadTestPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["count"] = 1000;
+        await _runner.RunAsync<LoadTestPipeline>(context);
     }
 
     [Benchmark(Description = "Latency under high load")]
     public async Task Latency_HighLoad()
     {
-        _ctx.Parameters["count"] = 10000;
-        await _runner.RunAsync<LoadTestPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["count"] = 10000;
+        await _runner.RunAsync<LoadTestPipeline>(context);
     }
 
     // ------------------------------------------------------------------------ 
@@ -127,19 +134,19 @@ public class LatencyMeasurementBenchmarks
     [Benchmark(Description = "Latency with synchronous processing")]
     public async Task Latency_SynchronousProcessing()
     {
-        await _runner.RunAsync<SynchronousProcessingPipeline>(_ctx);
+        await _runner.RunAsync<SynchronousProcessingPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Latency with asynchronous processing")]
     public async Task Latency_AsynchronousProcessing()
     {
-        await _runner.RunAsync<AsynchronousProcessingPipeline>(_ctx);
+        await _runner.RunAsync<AsynchronousProcessingPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Latency with mixed processing")]
     public async Task Latency_MixedProcessing()
     {
-        await _runner.RunAsync<MixedProcessingPipeline>(_ctx);
+        await _runner.RunAsync<MixedProcessingPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 

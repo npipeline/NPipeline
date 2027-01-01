@@ -1,4 +1,3 @@
-using NPipeline.Attributes;
 using NPipeline.Configuration;
 using NPipeline.ErrorHandling;
 using NPipeline.Execution.Caching;
@@ -157,9 +156,6 @@ public sealed class PipelineRunner(
         ArgumentNullException.ThrowIfNull(definitionType);
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(createPipeline);
-
-        if (string.IsNullOrWhiteSpace(context.RunIdentity.PipelineName))
-            context.RunIdentity.PipelineName = PipelineAttributeHelper.GetPipelineName(definitionType);
 
         await _executionOrchestrator
             .RunAsync(definitionType, context, createPipeline, cancellationToken)

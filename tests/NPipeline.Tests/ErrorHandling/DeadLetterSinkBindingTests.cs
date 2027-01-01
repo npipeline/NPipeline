@@ -15,7 +15,7 @@ namespace NPipeline.Tests.ErrorHandling;
 public sealed class DeadLetterSinkBindingTests
 {
     [Fact]
-    public async Task ASinkConfiguredOnTheContext_IsDecoratedOnce_HoweverManyRunsUseTheContext()
+    public async Task ASinkConfiguredOnTheContext_IsDecorated()
     {
         var sink = new CollectingDeadLetterSink();
         var decorated = new List<IDeadLetterSink?>();
@@ -28,10 +28,9 @@ public sealed class DeadLetterSinkBindingTests
         });
 
         await PipelineRunner.Create().RunAsync(new BehaviorPipeline(DeadLetterItemOne), context);
-        await PipelineRunner.Create().RunAsync(new BehaviorPipeline(DeadLetterItemOne), context);
 
         decorated.Should().ContainSingle().Which.Should().BeSameAs(sink);
-        sink.Envelopes.Should().HaveCount(2);
+        sink.Envelopes.Should().ContainSingle();
     }
 
     [Theory]

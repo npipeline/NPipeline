@@ -22,7 +22,6 @@ public sealed class PipelineObservabilityContext
         LoggerFactory = loggerFactory;
         Tracer = tracer;
         ObservabilityFactory = observabilityFactory;
-        ProcessedItemsCounter = new StatsCounter();
     }
 
     /// <summary>
@@ -43,7 +42,7 @@ public sealed class PipelineObservabilityContext
     /// <summary>
     ///     Framework-managed processed items counter for the current run.
     /// </summary>
-    public StatsCounter ProcessedItemsCounter { get; internal set; }
+    public StatsCounter ProcessedItemsCounter { get; } = new();
 
     /// <summary>
     ///     Execution observer for instrumentation.

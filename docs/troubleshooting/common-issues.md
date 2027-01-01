@@ -88,6 +88,12 @@ builder.WithResilience(transform, o => o with
 
 Item retry, node restart, and the circuit breaker apply only to transform nodes. Setting them for a source, sink, aggregate, or join fails the build (NP9204). For a source or sink, retry reads and writes in the connector instead. For more information, see [The three resilience layers](../error-handling/three-layers.md).
 
+### "This PipelineContext has already been used" (NP0429)
+
+A `PipelineContext` holds the state of one run, and the code passed the same context to the runner twice. The second run is refused before it starts, even if the first one failed.
+
+**Fix:** Create the context where you run the pipeline, not once at startup. For more information, see [Create a new context for each run](../guides/pipeline-context.md#create-a-new-context-for-each-run).
+
 ### CircuitBreakerOpenException
 
 A node's circuit breaker is open, so it refused an item attempt. The breaker opened because the node's dependency kept

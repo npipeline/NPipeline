@@ -16,7 +16,6 @@ namespace NPipeline.Benchmarks.Benchmarks;
 [RankColumn]
 public class ParallelismScalingBenchmarks
 {
-    private PipelineContext _ctx = null!;
     private PipelineRunner _runner = null!;
 
     [Params(1_000, 10_000, 100_000)]
@@ -29,9 +28,14 @@ public class ParallelismScalingBenchmarks
     public void Setup()
     {
         _runner = PipelineRunner.Create();
-        _ctx = PipelineContext.CreateDefault();
-        _ctx.Parameters["count"] = ItemCount;
-        _ctx.Parameters["parallelism"] = ParallelismDegree;
+    }
+
+    private PipelineContext NewContext()
+    {
+        var context = PipelineContext.CreateDefault();
+        context.Parameters["count"] = ItemCount;
+        context.Parameters["parallelism"] = ParallelismDegree;
+        return context;
     }
 
     // ------------------------------------------------------------------------ 
@@ -41,14 +45,15 @@ public class ParallelismScalingBenchmarks
     [Benchmark(Baseline = true, Description = "Sequential processing (parallelism = 1)")]
     public async Task Sequential_Processing()
     {
-        _ctx.Parameters["parallelism"] = 1;
-        await _runner.RunAsync<SequentialProcessingPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["parallelism"] = 1;
+        await _runner.RunAsync<SequentialProcessingPipeline>(context);
     }
 
     [Benchmark(Description = "Parallel processing with specified degree")]
     public async Task Parallel_Processing()
     {
-        await _runner.RunAsync<ParallelProcessingPipeline>(_ctx);
+        await _runner.RunAsync<ParallelProcessingPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 
@@ -58,29 +63,33 @@ public class ParallelismScalingBenchmarks
     [Benchmark(Description = "Low parallelism (2 threads)")]
     public async Task Parallelism_Low()
     {
-        _ctx.Parameters["parallelism"] = 2;
-        await _runner.RunAsync<ParallelProcessingPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["parallelism"] = 2;
+        await _runner.RunAsync<ParallelProcessingPipeline>(context);
     }
 
     [Benchmark(Description = "Medium parallelism (4 threads)")]
     public async Task Parallelism_Medium()
     {
-        _ctx.Parameters["parallelism"] = 4;
-        await _runner.RunAsync<ParallelProcessingPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["parallelism"] = 4;
+        await _runner.RunAsync<ParallelProcessingPipeline>(context);
     }
 
     [Benchmark(Description = "High parallelism (8 threads)")]
     public async Task Parallelism_High()
     {
-        _ctx.Parameters["parallelism"] = 8;
-        await _runner.RunAsync<ParallelProcessingPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["parallelism"] = 8;
+        await _runner.RunAsync<ParallelProcessingPipeline>(context);
     }
 
     [Benchmark(Description = "Very high parallelism (16 threads)")]
     public async Task Parallelism_VeryHigh()
     {
-        _ctx.Parameters["parallelism"] = 16;
-        await _runner.RunAsync<ParallelProcessingPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["parallelism"] = 16;
+        await _runner.RunAsync<ParallelProcessingPipeline>(context);
     }
 
     // ------------------------------------------------------------------------ 
@@ -90,25 +99,25 @@ public class ParallelismScalingBenchmarks
     [Benchmark(Description = "Blocking parallel strategy")]
     public async Task ParallelStrategy_Blocking()
     {
-        await _runner.RunAsync<BlockingParallelPipeline>(_ctx);
+        await _runner.RunAsync<BlockingParallelPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Blocking parallel strategy (unordered output)")]
     public async Task ParallelStrategy_Unordered()
     {
-        await _runner.RunAsync<UnorderedParallelPipeline>(_ctx);
+        await _runner.RunAsync<UnorderedParallelPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Drop newest parallel strategy")]
     public async Task ParallelStrategy_DropNewest()
     {
-        await _runner.RunAsync<DropNewestParallelPipeline>(_ctx);
+        await _runner.RunAsync<DropNewestParallelPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Drop oldest parallel strategy")]
     public async Task ParallelStrategy_DropOldest()
     {
-        await _runner.RunAsync<DropOldestParallelPipeline>(_ctx);
+        await _runner.RunAsync<DropOldestParallelPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 
@@ -118,19 +127,19 @@ public class ParallelismScalingBenchmarks
     [Benchmark(Description = "CPU-bound parallel processing")]
     public async Task Workload_CPUBound()
     {
-        await _runner.RunAsync<CPUBoundParallelPipeline>(_ctx);
+        await _runner.RunAsync<CPUBoundParallelPipeline>(NewContext());
     }
 
     [Benchmark(Description = "IO-bound parallel processing")]
     public async Task Workload_IOBound()
     {
-        await _runner.RunAsync<IOBoundParallelPipeline>(_ctx);
+        await _runner.RunAsync<IOBoundParallelPipeline>(NewContext());
     }
 
     [Benchmark(Description = "Mixed workload parallel processing")]
     public async Task Workload_Mixed()
     {
-        await _runner.RunAsync<MixedWorkloadParallelPipeline>(_ctx);
+        await _runner.RunAsync<MixedWorkloadParallelPipeline>(NewContext());
     }
 
     // ------------------------------------------------------------------------ 
@@ -140,22 +149,25 @@ public class ParallelismScalingBenchmarks
     [Benchmark(Description = "Small batch parallel processing")]
     public async Task Batching_Small()
     {
-        _ctx.Parameters["batchSize"] = 50;
-        await _runner.RunAsync<BatchedParallelPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["batchSize"] = 50;
+        await _runner.RunAsync<BatchedParallelPipeline>(context);
     }
 
     [Benchmark(Description = "Medium batch parallel processing")]
     public async Task Batching_Medium()
     {
-        _ctx.Parameters["batchSize"] = 200;
-        await _runner.RunAsync<BatchedParallelPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["batchSize"] = 200;
+        await _runner.RunAsync<BatchedParallelPipeline>(context);
     }
 
     [Benchmark(Description = "Large batch parallel processing")]
     public async Task Batching_Large()
     {
-        _ctx.Parameters["batchSize"] = 1000;
-        await _runner.RunAsync<BatchedParallelPipeline>(_ctx);
+        var context = NewContext();
+        context.Parameters["batchSize"] = 1000;
+        await _runner.RunAsync<BatchedParallelPipeline>(context);
     }
 
     // ------------------------------------------------------------------------ 

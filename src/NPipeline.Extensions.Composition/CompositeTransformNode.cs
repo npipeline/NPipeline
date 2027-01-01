@@ -153,7 +153,9 @@ public sealed class CompositeTransformNode<TIn, TOut, TDefinition>
             subContext.Lineage.LineageSink = parentContext.Lineage.LineageSink;
             subContext.Lineage.PipelineLineageSink = parentContext.Lineage.PipelineLineageSink;
 
-            // The inherited sink already feeds this collector, so the sub-pipeline's run must not tee it in again.
+            // The inherited sink already has this decorator applied and already feeds this collector, so the
+            // sub-pipeline's run must not add either again.
+            subContext.Lineage.AppliedSinkDecorator = parentContext.Lineage.AppliedSinkDecorator;
             subContext.Lineage.LineageCollector = parentContext.Lineage.LineageCollector;
         }
 

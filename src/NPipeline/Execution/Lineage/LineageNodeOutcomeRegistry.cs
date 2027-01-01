@@ -77,8 +77,8 @@ internal sealed class LineageNodeState(bool reportsProvenance = false, ILineageS
 }
 
 /// <summary>
-///     One run's lineage state, per transform node. Owned by the run's <see cref="Pipeline.PipelineContext" />: a fresh
-///     registry per run, so nothing outlives the run or crosses into another.
+///     One run's lineage state, per transform node. Owned by the run's <see cref="Pipeline.PipelineContext" />, so
+///     nothing outlives the run or crosses into another.
 /// </summary>
 internal sealed class LineageNodeOutcomeRegistry
 {

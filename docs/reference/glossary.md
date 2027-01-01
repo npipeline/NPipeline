@@ -74,7 +74,7 @@ A directed acyclic graph of [nodes](#node) connected by typed [streams](#stream)
 
 ### Pipeline Context
 
-The `PipelineContext` object that flows through all nodes during execution. Carries configuration, shared state (`Items` dictionary), resilience options, resilience policy, observability factories, and the cancellation token.
+The `PipelineContext` object that flows through all nodes during execution. Carries configuration, shared state (`Items` dictionary), resilience options, resilience policy, observability factories, and the cancellation token. Each run needs a new one.
 
 ### Replay window
 

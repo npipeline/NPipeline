@@ -34,6 +34,12 @@ public sealed class PipelineLineageContext
     public ILineageSink? LineageSink { get; internal set; }
 
     /// <summary>
+    ///     The caller's decorator that <see cref="LineageSink" /> already has applied, if any. A sub-pipeline that
+    ///     inherits the sink inherits this with it, so that its own run does not apply the same decorator again.
+    /// </summary>
+    internal Func<ILineageSink?, ILineageSink?>? AppliedSinkDecorator { get; set; }
+
+    /// <summary>
     ///     Pipeline-level lineage sink resolved for the current run.
     /// </summary>
     public IPipelineLineageSink? PipelineLineageSink { get; internal set; }
@@ -44,13 +50,7 @@ public sealed class PipelineLineageContext
     public ILineageCollector? LineageCollector { get; internal set; }
 
     /// <summary>
-    ///     Per-node item lineage state for the current run. Replaced at the start of each run, so a context reused for
-    ///     several runs never mixes their state.
+    ///     Per-node item lineage state for the run.
     /// </summary>
-    internal LineageNodeOutcomeRegistry Outcomes { get; private set; } = new();
-
-    /// <summary>
-    ///     Starts a fresh outcome registry for a new run.
-    /// </summary>
-    internal void ResetOutcomes() => Outcomes = new LineageNodeOutcomeRegistry();
+    internal LineageNodeOutcomeRegistry Outcomes { get; } = new();
 }

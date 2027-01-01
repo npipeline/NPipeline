@@ -286,6 +286,9 @@ public static class ErrorCodes
     /// <summary>An edge leaves a route node, but no route rule can send an item to it.</summary>
     public const string RouteEdgeHasNoRule = "NP0428";
 
+    /// <summary>A pipeline context was used for a second run.</summary>
+    public const string ContextAlreadyUsed = "NP0429";
+
     #endregion
 
     #region Resource Management Errors (NP05xx)

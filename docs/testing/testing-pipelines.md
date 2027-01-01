@@ -82,7 +82,7 @@ public async Task Pipeline_ProcessesOrders()
     var runner = PipelineRunner.Create();
     await runner.RunAsync<TestPipeline>(context);
 
-    var sink = context.GetSink<Result>();
+    var sink = context.GetSink<InMemorySinkNode<Result>>();
     sink.Items.Should().HaveCount(2);
 }
 ```
@@ -92,7 +92,7 @@ public async Task Pipeline_ProcessesOrders()
 | Node | Description |
 |------|-------------|
 | `InMemorySourceNode<T>` | Emits items from a list or from context |
-| `InMemorySinkNode<T>` | Collects items into a thread-safe `ConcurrentBag<T>` |
+| `InMemorySinkNode<T>` | Collects items for inspection. Thread-safe, and doesn't keep them in order |
 | `MockNode<TIn, TOut>` | Configurable transform via delegate |
 | `ExceptionThrowingNode<TIn>` | Always throws - for error handling tests |
 | `PassThroughTransformNode<TIn, TOut>` | Identity transform with optional type conversion |
@@ -110,16 +110,16 @@ result.ShouldHaveNoErrors();
 // Sink assertions
 sink.ShouldHaveReceived<Result>(2);
 sink.ShouldContain<Result>(r => r.Status == "Processed");
-sink.ShouldNotContain<Result>(r => r.Status == "Failed");
+sink.ShouldNotContain<Result>(failedResult);
 ```
 
 ## Test Utilities
 
 | Utility | Purpose |
 |---------|---------|
-| `CapturingErrorHandler` | Wraps a resilience policy, captures exceptions for assertions |
+| `PipelineTestHarness<T>.CaptureErrors()` | Records item and node errors for assertions |
 | `CapturingLogger` | Captures all log entries for verification |
-| `TestPipelineRunner` | `RunAndGetResultAsync<TDef, TResult>()` - runs and extracts sink items |
+| `TestPipelineRunner` | `RunAndGetResultAsync<TDef, TResult>(context)` - runs and extracts sink items |
 
 ## Next Steps
 

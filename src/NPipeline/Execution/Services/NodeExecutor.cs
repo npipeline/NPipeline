@@ -82,7 +82,7 @@ public sealed class NodeExecutor(
             output = lineage.WrapSourceStream(output, plan.NodeId, context.RunIdentity.PipelineId, context.RunIdentity.PipelineName,
                 graph.Lineage.LineageOptions);
 
-        var counter = GetOrCreateCounter(context);
+        var counter = context.Observability.ProcessedItemsCounter;
         output = dataStreamWrapperService.WrapWithCountingAndBranching(output, counter, context, graph, plan.NodeId);
         context.RegisterForDisposal(output);
         nodeOutputs[plan.NodeId] = output;
@@ -137,7 +137,7 @@ public sealed class NodeExecutor(
                 : await transformTask.ConfigureAwait(false);
         }
 
-        var counter = GetOrCreateCounter(context);
+        var counter = context.Observability.ProcessedItemsCounter;
         transformed = dataStreamWrapperService.WrapWithCountingAndBranching(transformed, counter, context, graph, plan.NodeId);
         var disposable = transformed as IAsyncDisposable;
         context.RegisterForDisposal(disposable);
@@ -214,7 +214,7 @@ public sealed class NodeExecutor(
 
         output = NodeItemCounting.Wrap(output, observabilityScope, NodeItemCount.Emitted, ownsScope: true);
 
-        var counter = GetOrCreateCounter(context);
+        var counter = context.Observability.ProcessedItemsCounter;
         output = dataStreamWrapperService.WrapWithCountingAndBranching(output, counter, context, graph, plan.NodeId);
         var disposable = output as IAsyncDisposable;
         context.RegisterForDisposal(disposable);
@@ -284,7 +284,7 @@ public sealed class NodeExecutor(
 
         output = NodeItemCounting.Wrap(output, observabilityScope, NodeItemCount.Emitted, ownsScope: true);
 
-        var counter = GetOrCreateCounter(context);
+        var counter = context.Observability.ProcessedItemsCounter;
         output = dataStreamWrapperService.WrapWithCountingAndBranching(output, counter, context, graph, plan.NodeId);
         context.RegisterForDisposal(output as IAsyncDisposable ?? input);
         nodeOutputs[plan.NodeId] = output;
@@ -442,11 +442,5 @@ public sealed class NodeExecutor(
         }
 
         return plan.AdaptOutput(output, streamName);
-    }
-
-    private static StatsCounter GetOrCreateCounter(PipelineContext context)
-    {
-        context.Observability.ProcessedItemsCounter ??= new StatsCounter();
-        return context.Observability.ProcessedItemsCounter;
     }
 }

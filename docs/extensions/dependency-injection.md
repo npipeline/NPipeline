@@ -39,12 +39,11 @@ The builder passed to `AddNPipeline` exposes the following registration methods:
 | `AddNode<T>(ServiceLifetime)` | Custom | Register with explicit lifetime |
 | `AddPipeline<T>()` | Transient | Register a pipeline definition |
 | `AddPipeline<T>(ServiceLifetime)` | Custom | Register with explicit lifetime |
-| `AddErrorHandler<T>()` | Scoped | Register an error handler |
-| `AddResiliencePolicy<T>()` | Scoped | Register a resilience policy |
-| `AddDeadLetterSink<T>()` | Scoped | Register a dead letter sink |
-| `AddLineageSink<T>()` | Scoped | Register a lineage sink |
-| `AddPipelineLineageSink<T>()` | Scoped | Register a pipeline lineage sink |
-| `AddLineageSinkProvider<T>()` | Scoped | Register a lineage sink provider |
+| `AddResiliencePolicy<T>()` | Transient | Register a resilience policy |
+| `AddDeadLetterSink<T>()` | Transient | Register a dead letter sink |
+| `AddLineageSink<T>()` | Transient | Register a lineage sink |
+| `AddPipelineLineageSink<T>()` | Transient | Register a pipeline lineage sink |
+| `AddLineageSinkProvider<T>()` | Transient | Register a lineage sink provider |
 | `ScanAssemblies(params Assembly[])` | - | Discover and register all implementations |
 
 ### Fluent Registration
@@ -60,7 +59,7 @@ services.AddNPipeline(builder =>
     builder.AddPipeline<OrderPipeline>();
     builder.AddPipeline<OrderPipeline>(ServiceLifetime.Transient);
 
-    // Resilience policies (resolved via DI)
+    // Resilience policies
     builder.AddResiliencePolicy<MyRetryPolicy>();
 
     // Dead letter sinks
@@ -80,7 +79,6 @@ Automatically discovers and registers implementations of:
 - `IPipelineDefinition` - pipeline definitions
 - `INode` derivatives - source, transform, sink, and custom nodes
 - `IResiliencePolicy` - resilience policies
-- `IErrorHandler` - error handlers
 - `IDeadLetterSink` - dead letter sinks
 - `ILineageSink` / `IPipelineLineageSink` - lineage sinks
 
@@ -153,7 +151,7 @@ public class EmailNotificationNode : TransformNode<Order, Order>
         _logger = logger;
     }
 
-    protected override async ValueTask<Order> TransformAsync(Order input, PipelineContext ctx, CancellationToken ct)
+    public override async ValueTask<Order> TransformAsync(Order input, PipelineContext ctx, CancellationToken ct)
     {
         await _emailService.SendAsync(input.CustomerEmail, $"Order {input.Id} received", ct);
         _logger.LogInformation("Sent notification for order {OrderId}", input.Id);

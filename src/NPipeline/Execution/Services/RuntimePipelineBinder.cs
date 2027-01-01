@@ -63,8 +63,8 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(context);
 
-        // Instances created from a configured type belong to this run, not to the context, which a caller may reuse
-        // for many runs. They are handed to the run's owned-instance set, or released here if binding fails.
+        // Instances created from a configured type belong to this run. They are handed to the run's owned-instance
+        // set, or released here if binding fails.
         var runOwned = new List<object>();
 
         try
@@ -95,7 +95,7 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
 
         var deadLetterSink = ResolveDeadLetterSink(overriddenGraph, context, runOwned);
 
-        // A sink this context already bound, or inherited from the parent pipeline's run, has the decorator applied.
+        // A sink inherited from the parent pipeline's run has the decorator applied already.
         if (deadLetterSink is null || !ReferenceEquals(deadLetterSink, context.BoundDeadLetterSink))
             deadLetterSink = ApplyDeadLetterSinkDecorator(context, deadLetterSink);
 
@@ -107,13 +107,24 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
             ? ResolveLineageSink(overriddenGraph, context.Lineage.LineageFactory, context, runOwned)
             : null;
 
-        // A sub-pipeline can inherit its parent's sink, which already tees every record into the parent's collector.
+        // A sub-pipeline can inherit its parent's sink, which already has the parent's decorator applied and already tees
+        // every record into the parent's collector.
         var usesInheritedSink = lineageSink is not null && ReferenceEquals(lineageSink, context.Lineage.LineageSink);
 
         if (!itemLevelLineageEnabled)
             WarnIfItemLevelLineageSinkIgnored(overriddenGraph, context);
 
-        lineageSink = ApplyLineageSinkDecorator(context, lineageSink);
+        var appliedSinkDecorator = usesInheritedSink
+            ? context.Lineage.AppliedSinkDecorator
+            : null;
+
+        // Only the same decorator is skipped. Instrumentation can set a different one on each sub-pipeline's context, and
+        // that one has not seen the inherited sink yet.
+        if (GetLineageSinkDecorator(context) is { } sinkDecorator && sinkDecorator != appliedSinkDecorator)
+        {
+            lineageSink = sinkDecorator(lineageSink);
+            appliedSinkDecorator = sinkDecorator;
+        }
 
         // Resolved only for item-level lineage: the collector is fed from the per-item record funnel.
         // The tee is applied outside any caller-supplied decorator so the collector observes every record
@@ -137,7 +148,10 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
             pipelineLineageSink,
             resiliencePolicy,
             lineageCollector,
-            runOwned);
+            runOwned)
+        {
+            AppliedLineageSinkDecorator = appliedSinkDecorator,
+        };
     }
 
     /// <summary>
@@ -384,14 +398,10 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
         return deadLetterSink;
     }
 
-    private static ILineageSink? ApplyLineageSinkDecorator(PipelineContext context, ILineageSink? lineageSink)
-    {
-        if (context.Properties.TryGetValue(PipelineContextKeys.LineageSinkDecorator, out var decoratorObj) &&
-            decoratorObj is Func<ILineageSink?, ILineageSink?> decorator)
-            return decorator(lineageSink);
-
-        return lineageSink;
-    }
+    private static Func<ILineageSink?, ILineageSink?>? GetLineageSinkDecorator(PipelineContext context) =>
+        context.Properties.TryGetValue(PipelineContextKeys.LineageSinkDecorator, out var decorator)
+            ? decorator as Func<ILineageSink?, ILineageSink?>
+            : null;
 
     private static IDeadLetterSink? ResolveDeadLetterSink(PipelineGraph graph, PipelineContext context, List<object> runOwned)
     {
