@@ -6,6 +6,7 @@ using NPipeline.Extensions.DependencyInjection;
 using NPipeline.Extensions.Testing;
 using NPipeline.Nodes;
 using NPipeline.Pipeline;
+using NPipeline.Tests.Reliability.Behavior;
 
 namespace NPipeline.Tests.Nodes.Join;
 
@@ -41,6 +42,25 @@ public sealed class LookupNodeTests
         result.Should().Contain(u => u.Id == 1 && u.CountryName == "United States");
         result.Should().Contain(u => u.Id == 2 && u.CountryName == "Canada");
         result.Should().Contain(u => u.Id == 3 && u.CountryName == null);
+    }
+
+    [Fact]
+    public async Task AddInMemoryLookup_TellsAMissingKeyFromAStoredDefault()
+    {
+        var sink = new CollectingSink<int?>();
+
+        await BehaviorPipeline.RunAsync(b =>
+        {
+            var source = b.AddSource<int>(() => [1, 2], "source");
+
+            var lookup = b.AddInMemoryLookup<int, int, int, int?>("lookup", new Dictionary<int, int> { [1] = 0 }, x => x,
+                (_, found, value) => found ? value : null);
+
+            var k = b.AddSink<CollectingSink<int?>, int?>("sink");
+            _ = b.AddPreconfiguredNodeInstance(k.Id, sink).Connect(source, lookup).Connect(lookup, k);
+        });
+
+        sink.Items.Should().Equal(0, null);
     }
 
     [Fact]

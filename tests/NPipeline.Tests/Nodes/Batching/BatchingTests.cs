@@ -80,6 +80,16 @@ public sealed class BatchingTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task BatchAsync_HugeBatchSize_BatchesByTimeOnly()
+    {
+        _ = output;
+
+        var batches = await Enumerable.Range(0, 20_000).ToAsyncEnumerable().BatchAsync(int.MaxValue, TimeSpan.FromMilliseconds(50)).ToListAsync();
+
+        batches.Sum(b => b.Count).Should().Be(20_000);
+    }
+
+    [Fact]
     public async Task BatchAsync_ForeignCancellation_SurfacesAsError()
     {
         _ = output;

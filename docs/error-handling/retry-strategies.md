@@ -134,7 +134,9 @@ Each layer that retries has a `Classifier` property, of type `RetryClassifier`: 
 
 `RetryClassifier.Default` treats the following exceptions as transient:
 
-- `TimeoutException`, `IOException`, and `SocketException`.
+- `TimeoutException` and `SocketException`.
+- `IOException`, except `FileNotFoundException`, `DirectoryNotFoundException`, `DriveNotFoundException`, and
+  `PathTooLongException`.
 - `HttpRequestException` with no status code, or with status 408, 429, or 5xx.
 - `DbException` when its `IsTransient` property is `true`.
 - `TaskCanceledException` that the pipeline's own cancellation token didn't cause, such as an `HttpClient` timeout.
@@ -147,8 +149,8 @@ It treats everything else as permanent, including the following:
   connector's retries aren't multiplied by the pipeline's.
 
 Before it judges a failure, the classifier looks inside the exceptions that the pipeline wraps failures in:
-`NodeExecutionException`, `PipelineExecutionException`, `TargetInvocationException`, and an `AggregateException` with a
-single inner exception.
+`NodeExecutionException`, `PipelineExecutionException`, `BranchHandlerException`, `TargetInvocationException`, and an
+`AggregateException` with a single inner exception.
 
 To retry every failure except the pipeline's own cancellation, use `RetryClassifier.All`.
 
@@ -170,6 +172,9 @@ builder.WithResilience(options => options with
 ```
 
 A rule matches the exception or any wrapped exception as described in the preceding section.
+
+If a missing file is worth waiting for, such as one that another process is about to write, add
+`.Transient<FileNotFoundException>()`.
 
 To check a classifier, for example in a unit test, call `IsTransient`:
 

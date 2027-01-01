@@ -139,7 +139,7 @@ public sealed class ObservabilitySurface : IObservabilitySurface
         activity.SetTag("node.type", nodeType);
         ObservabilitySurfaceLogMessages.NodeExecuting(logger, nodeDef.Id, nodeType);
 
-        var observer = context.Observability.ExecutionObserver;
+        var observer = context.Observability.GuardedObserver;
 
         var startTs = DateTimeOffset.UtcNow;
         var startTimestamp = Stopwatch.GetTimestamp();
@@ -211,7 +211,7 @@ public sealed class ObservabilitySurface : IObservabilitySurface
         var completed = new NodeExecutionCompleted(scope.NodeId, scope.NodeType, duration, success, failureException, scope.PipelineId,
             scope.PipelineName);
 
-        context.Observability.ExecutionObserver.OnNodeCompleted(completed);
+        context.Observability.GuardedObserver.OnNodeCompleted(completed);
 
         // Don't dispose AutoObservabilityScope here - it will be disposed when data pipe is fully consumed
         // For streaming execution, items are iterated after node "completes"
@@ -237,7 +237,7 @@ public sealed class ObservabilitySurface : IObservabilitySurface
         var duration = Stopwatch.GetElapsedTime(scope.StartTimestamp);
         var completed = new NodeExecutionCompleted(scope.NodeId, scope.NodeType, duration, false, ex, scope.PipelineId, scope.PipelineName);
 
-        context.Observability.ExecutionObserver.OnNodeCompleted(completed);
+        context.Observability.GuardedObserver.OnNodeCompleted(completed);
 
         // Record failure on the registered node scope and dispose it.
         if (!context.NodeEnvironment.NodeExecutionScopeRegistry.RecordNodeFailureAndDispose(scope.NodeId, ex) &&
@@ -339,7 +339,7 @@ public sealed class ObservabilitySurface : IObservabilitySurface
         var collector = context.Observability.ObservabilityFactory.ResolveObservabilityCollector();
         var metricsAlreadyCaptured = collector?.HasTimingBreakdown(nodeId, context.RunIdentity.PipelineId) == true;
 
-        context.Observability.ExecutionObserver.OnNodeDataflowCompleted(
+        context.Observability.GuardedObserver.OnNodeDataflowCompleted(
             new NodeDataflowCompleted(
                 nodeId,
                 nodeType,

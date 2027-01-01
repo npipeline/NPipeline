@@ -20,6 +20,20 @@ public sealed class JoinCardinalityTests
     [InlineData(JoinType.LeftOuter)]
     [InlineData(JoinType.RightOuter)]
     [InlineData(JoinType.FullOuter)]
+    public async Task KeyedJoin_NullItems_BelongToNeitherInputAndAreIgnored(JoinType joinType)
+    {
+        var node = new OrderCustomerJoin { JoinType = joinType };
+
+        var results = await RunAsync(node, null!, new Customer(1, "Alice"), null!, new Order(10, 1));
+
+        results.Should().Equal(new Result(10, "Alice"));
+    }
+
+    [Theory]
+    [InlineData(JoinType.Inner)]
+    [InlineData(JoinType.LeftOuter)]
+    [InlineData(JoinType.RightOuter)]
+    [InlineData(JoinType.FullOuter)]
     public async Task KeyedJoin_OneLeftItemAndManyRightItems_MatchesEveryRightItem(JoinType joinType)
     {
         var node = new OrderCustomerJoin { JoinType = joinType };

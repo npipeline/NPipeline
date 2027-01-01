@@ -82,7 +82,7 @@ public sealed class DropNewestParallelStrategy : ParallelExecutionStrategyBase
         var effectiveDop = parallelOptions?.MaxDegreeOfParallelism ?? ConfiguredMaxDop ?? Environment.ProcessorCount;
         var boundedCapacity = parallelOptions?.MaxQueueLength ?? 1000;
         var metricsInterval = parallelOptions?.EffectiveMetricsInterval ?? TimeSpan.FromSeconds(1);
-        var observer = context.Observability.ExecutionObserver;
+        var observer = context.Observability.GuardedObserver;
 
         // Custom bounded queue with drop-newest policy
         var fullMode = BoundedChannelFullMode.DropWrite;
@@ -157,7 +157,7 @@ public sealed class DropNewestParallelStrategy : ParallelExecutionStrategyBase
                         ReportDropped(cachedContext.LineageOutcomeWriter, indexedItem.Sequence);
                         checkpoint?.Complete(indexedItem.Sequence);
 
-                        observer?.OnDrop(new QueueDropEvent(nodeId, nameof(BoundedQueuePolicy.DropNewest),
+                        observer.OnDrop(new QueueDropEvent(nodeId, nameof(BoundedQueuePolicy.DropNewest),
                             QueueDropKind.Newest, boundedCapacity, queue.Reader.Count,
                             (int)metrics.DroppedNewest, (int)metrics.DroppedOldest, (int)metrics.Enqueued));
                     }
@@ -166,7 +166,7 @@ public sealed class DropNewestParallelStrategy : ParallelExecutionStrategyBase
                     {
                         lastMetricsEmit = DateTimeOffset.UtcNow;
 
-                        observer?.OnQueueMetrics(new QueueMetricsEvent(nodeId, nameof(BoundedQueuePolicy.DropNewest), boundedCapacity,
+                        observer.OnQueueMetrics(new QueueMetricsEvent(nodeId, nameof(BoundedQueuePolicy.DropNewest), boundedCapacity,
                             queue.Reader.Count, (int)metrics.DroppedNewest, (int)metrics.DroppedOldest, (int)metrics.Enqueued, lastMetricsEmit));
                     }
                 }

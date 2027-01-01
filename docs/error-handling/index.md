@@ -51,7 +51,7 @@ options start from the [optimization profile](../guides/optimization-profiles.md
 
 Transient failures include the following:
 
-- `TimeoutException`, `IOException`, and `SocketException`.
+- `TimeoutException`, `SocketException`, and `IOException`, except when a file, directory, or drive doesn't exist.
 - `HttpRequestException` with no status code, or with status 408, 429, or 5xx.
 - `DbException` when `IsTransient` is `true`.
 - `TaskCanceledException`, unless the pipeline's own cancellation token caused it.
@@ -71,8 +71,8 @@ In both profiles, the following also applies:
 
 A custom policy that you register with `AddResiliencePolicy()` makes the decisions instead. The node's limits reach it
 as advice, through `failure.MaxRetries` and `failure.CanRetry`. The runtime doesn't override its answer, except that
-repeating the same work more than 100 times fails the node. For more information, see
-[Resilience policies](resilience-policies.md).
+repeating the same work more than 100 times, or more than the configured limit when that is higher, fails the node. For
+more information, see [Resilience policies](resilience-policies.md).
 
 ## Configure error handling
 

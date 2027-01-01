@@ -145,7 +145,7 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
 
         var (getKey1, getKey2) = ResolveKeySelectors();
 
-        await foreach (var item in inputStream.WithCancellation(cancellationToken))
+        await foreach (var item in inputStream.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             if (item is TIn1 item1)
             {
@@ -239,7 +239,7 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
 
         var (getKey1, getKey2) = ResolveKeySelectors();
 
-        await foreach (var item in inputStream.WithCancellation(cancellationToken))
+        await foreach (var item in inputStream.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             if (item is TIn1 item1)
             {

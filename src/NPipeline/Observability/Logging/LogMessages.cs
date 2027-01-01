@@ -18,9 +18,6 @@ internal static partial class CircuitBreakerLogMessages
     [LoggerMessage(3, LogLevel.Information, "Circuit breaker for node {NodeId} closed: {Reason}")]
     public static partial void Closed(ILogger logger, string nodeId, string reason);
 
-    [LoggerMessage(4, LogLevel.Warning, "Execution observer failed handling the circuit breaker transition from {PreviousState} to {State} for node {NodeId}")]
-    public static partial void StateChangeListenerFailed(ILogger logger, Exception exception, string nodeId, string previousState, string state);
-
     [LoggerMessage(5, LogLevel.Debug, "Item on node {NodeId} is waiting up to {MaxPause} for its open circuit breaker")]
     public static partial void Pausing(ILogger logger, string nodeId, TimeSpan maxPause);
 }
@@ -182,16 +179,6 @@ internal static partial class PersistenceServiceLogMessages
 {
     [LoggerMessage(1, LogLevel.Error, "State snapshot failed for node {NodeId}")]
     public static partial void StateSnapshotFailed(ILogger logger, Exception exception, string nodeId);
-}
-
-/// <summary>
-///     Source-generated logging methods for default error handler factory operations.
-/// </summary>
-[ExcludeFromCodeCoverage]
-internal static partial class DefaultErrorHandlerFactoryLogMessages
-{
-    [LoggerMessage(1, LogLevel.Warning, "Failed to create error handler of type {HandlerType}")]
-    public static partial void ErrorHandlerCreationFailed(ILogger logger, string handlerType);
 }
 
 /// <summary>

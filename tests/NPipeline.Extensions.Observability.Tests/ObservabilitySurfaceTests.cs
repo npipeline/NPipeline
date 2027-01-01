@@ -1,14 +1,17 @@
 using System.Collections.Immutable;
+using Microsoft.Extensions.DependencyInjection;
 using NPipeline.Configuration;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.Branching;
 using NPipeline.DataFlow.DataStreams;
 using NPipeline.Execution;
 using NPipeline.Execution.Annotations;
+using NPipeline.Extensions.DependencyInjection;
 using NPipeline.Graph;
 using NPipeline.Nodes;
 using NPipeline.Observability;
 using NPipeline.Observability.Configuration;
+using NPipeline.Observability.DependencyInjection;
 using NPipeline.Observability.Metrics;
 using NPipeline.Pipeline;
 
@@ -41,6 +44,31 @@ public sealed class ObservabilitySurfaceTests
             .Build();
 
         await surface.CompletePipeline<TestDefinition>(ctx, graph, act);
+    }
+
+    [Theory]
+    [InlineData(nameof(IExecutionObserver.OnNodeStarted))]
+    [InlineData(nameof(IExecutionObserver.OnNodeCompleted))]
+    [InlineData(nameof(IExecutionObserver.OnNodeDataflowCompleted))]
+    public async Task AnObserverThatThrows_DoesNotFailTheRun(string callback)
+    {
+        var observer = new ThrowingObserver(callback);
+        var received = new List<int>();
+
+        await using var provider = new ServiceCollection()
+            .AddNPipeline()
+            .AddNPipelineObservability(new ObservabilityExtensionOptions { AutoObserveAllNodes = true })
+            .BuildServiceProvider();
+
+        await using var scope = provider.CreateAsyncScope();
+        await using var context = scope.ServiceProvider.GetRequiredService<IObservablePipelineContextFactory>().Create();
+        context.Observability.ExecutionObserver = observer;
+
+        await scope.ServiceProvider.GetRequiredService<IPipelineRunner>().RunAsync(new SourceToSink(received), context);
+
+        Assert.Equal([1], received);
+        Assert.True(observer.Thrown > 0);
+        Assert.Same(observer, context.Observability.ExecutionObserver);
     }
 
     [Fact]
@@ -212,6 +240,46 @@ public sealed class ObservabilitySurfaceTests
         public void OnQueueMetrics(QueueMetricsEvent e)
         {
             Metrics.Add(e);
+        }
+    }
+
+    private sealed class SourceToSink(List<int> received) : IPipelineDefinition
+    {
+        public void Define(PipelineBuilder builder, PipelineContext context)
+        {
+            _ = builder.Connect(builder.AddSource<int>(() => [1], "source"), builder.AddSink<int>(received.Add, "sink"));
+        }
+    }
+
+    private sealed class ThrowingObserver(string callback) : IExecutionObserver
+    {
+        public int Thrown { get; private set; }
+
+        public void OnNodeStarted(NodeExecutionStarted e) => ThrowOn(nameof(OnNodeStarted));
+
+        public void OnNodeCompleted(NodeExecutionCompleted e) => ThrowOn(nameof(OnNodeCompleted));
+
+        public void OnNodeDataflowCompleted(NodeDataflowCompleted e) => ThrowOn(nameof(OnNodeDataflowCompleted));
+
+        public void OnRetry(NodeRetryEvent e)
+        {
+        }
+
+        public void OnDrop(QueueDropEvent e)
+        {
+        }
+
+        public void OnQueueMetrics(QueueMetricsEvent e)
+        {
+        }
+
+        private void ThrowOn(string raised)
+        {
+            if (raised != callback)
+                return;
+
+            Thrown++;
+            throw new InvalidOperationException("observer bug");
         }
     }
 

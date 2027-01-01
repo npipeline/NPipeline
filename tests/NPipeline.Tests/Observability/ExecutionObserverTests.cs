@@ -13,6 +13,7 @@ using NPipeline.Nodes;
 using NPipeline.Observability.Tracing;
 using NPipeline.Pipeline;
 using NPipeline.Reliability;
+using NPipeline.Tests.Reliability.Behavior;
 
 namespace NPipeline.Tests.Observability;
 
@@ -180,6 +181,23 @@ public sealed class ExecutionObserverTests
         // Assert - both observers that could complete did
         observer1.Events.Should().HaveCount(1);
         observer2.Events.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task AnObserverThatThrowsFromARetryEvent_DoesNotFailTheRun()
+    {
+        var attempts = 0;
+        var received = new List<int>();
+
+        await BehaviorPipeline.RunAsync(b =>
+        {
+            var source = b.AddSource<int>(() => [1], "source");
+            var transform = b.AddTransform<int, int>(x => attempts++ == 0 ? throw new TimeoutException() : x, "transform");
+            _ = b.Connect(source, transform).Connect(transform, b.AddSink<int>(received.Add, "sink"));
+            _ = b.WithResilience(transform, o => o with { ItemRetry = new ItemRetryOptions { MaxRetries = 2, Backoff = RetryBackoff.None } });
+        }, new FailingObserver());
+
+        received.Should().Equal(1);
     }
 
     [Fact]

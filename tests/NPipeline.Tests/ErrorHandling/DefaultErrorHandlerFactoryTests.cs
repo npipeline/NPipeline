@@ -27,56 +27,16 @@ public sealed class DefaultErrorHandlerFactoryTests
         result.Should().BeOfType<TestDeadLetterSink>();
     }
 
-    [Fact]
-    public void CreateDeadLetterSink_WithNonImplementingType_ReturnsNull()
+    [Theory]
+    [InlineData(typeof(bool), "does not implement")]
+    [InlineData(typeof(SinkWithoutParameterlessConstructor), "parameterless constructor")]
+    [InlineData(typeof(AbstractDeadLetterSink), "abstract")]
+    [InlineData(typeof(ThrowingSinkConstructor), "Disk failure during init")]
+    public void CreateDeadLetterSink_WhenTheSinkCannotBeCreated_ThrowsNamingTheTypeAndTheReason(Type sinkType, string reason)
     {
-        // Arrange
-        var sinkType = typeof(bool);
+        var act = () => _factory.CreateDeadLetterSink(sinkType);
 
-        // Act
-        var result = _factory.CreateDeadLetterSink(sinkType);
-
-        // Assert
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public void CreateDeadLetterSink_WithTypeWithoutParameterlessConstructor_ReturnsNull()
-    {
-        // Arrange
-        var sinkType = typeof(TypeWithoutParameterlessConstructor);
-
-        // Act
-        var result = _factory.CreateDeadLetterSink(sinkType);
-
-        // Assert
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public void CreateDeadLetterSink_WithAbstractType_ReturnsNull()
-    {
-        // Arrange
-        var sinkType = typeof(AbstractDeadLetterSink);
-
-        // Act
-        var result = _factory.CreateDeadLetterSink(sinkType);
-
-        // Assert
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public void CreateDeadLetterSink_WithThrowingConstructor_ReturnsNull()
-    {
-        // Arrange
-        var sinkType = typeof(ThrowingSinkConstructor);
-
-        // Act
-        var result = _factory.CreateDeadLetterSink(sinkType);
-
-        // Assert
-        result.Should().BeNull();
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain(sinkType.FullName!).And.Contain(reason);
     }
 
     #endregion
@@ -111,11 +71,10 @@ public sealed class DefaultErrorHandlerFactoryTests
             Task.CompletedTask;
     }
 
-    private sealed class TypeWithoutParameterlessConstructor
+    private sealed class SinkWithoutParameterlessConstructor(string connectionString) : IDeadLetterSink
     {
-        public TypeWithoutParameterlessConstructor(string _)
-        {
-        }
+        public Task HandleAsync(DeadLetterEnvelope envelope, PipelineContext context, CancellationToken cancellationToken) =>
+            Task.FromResult(connectionString);
     }
 
     #endregion

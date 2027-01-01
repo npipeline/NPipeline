@@ -43,7 +43,7 @@ public abstract class DataStreamBase<T> : IForwardOnlyDataStream<T>
     /// <returns>An async enumerable of objects.</returns>
     public virtual async IAsyncEnumerable<object?> ToAsyncEnumerable([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        await foreach (var item in this.WithCancellation(cancellationToken))
+        await foreach (var item in this.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             yield return item;
         }

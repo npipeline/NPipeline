@@ -223,6 +223,10 @@ public sealed record NodeRestartOptions
     ///     When set, the restart count starts again after this many outputs are delivered following a restart, so a
     ///     long-running stream with rare faults does not use up its restarts over hours. Default: never.
     /// </summary>
+    /// <remarks>
+    ///     An item that fails every time still ends the run: the node fails after 100 restarts at the same checkpoint, or
+    ///     after <see cref="MaxRestarts" /> when that is higher.
+    /// </remarks>
     public int? ResetAfterItems { get; init; }
 
     internal void Validate()

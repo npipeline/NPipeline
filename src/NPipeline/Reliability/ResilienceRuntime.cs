@@ -10,10 +10,14 @@ namespace NPipeline.Reliability;
 /// </summary>
 internal static class ResilienceRuntime
 {
+    private const int MaxPolicyRepeats = 100;
+
     /// <summary>
-    ///     The most times one unit of work is repeated at a policy's request before the node fails.
+    ///     The most times one unit of work is repeated at a policy's request before the node fails. A limit configured
+    ///     above the default ceiling raises it, so the ceiling never cuts configured retries short.
     /// </summary>
-    public const int MaxPolicyRepeats = 100;
+    /// <param name="configuredLimit">The layer's <c>MaxRetries</c> or <c>MaxRestarts</c>.</param>
+    public static int RepeatCeiling(int configuredLimit) => Math.Max(MaxPolicyRepeats, configuredLimit);
 
     /// <summary>
     ///     The policy registered for <paramref name="nodeId" />, or else the pipeline's.
@@ -33,7 +37,7 @@ internal static class ResilienceRuntime
     /// </summary>
     public static void ReportRetry(PipelineContext context, string nodeId, RetryKind kind, int attempt, Exception failure)
     {
-        context.Observability.ExecutionObserver.OnRetry(
+        context.Observability.GuardedObserver.OnRetry(
             new NodeRetryEvent(nodeId, kind, attempt, failure, context.RunIdentity.PipelineId, context.RunIdentity.PipelineName));
     }
 
@@ -42,7 +46,7 @@ internal static class ResilienceRuntime
     /// </summary>
     public static void ReportRetryExhausted(PipelineContext context, string nodeId, RetryKind kind, int attempts, Exception lastFailure)
     {
-        context.Observability.ExecutionObserver.OnRetryExhausted(
+        context.Observability.GuardedObserver.OnRetryExhausted(
             new RetryExhaustedEvent(nodeId, kind, attempts, lastFailure, context.RunIdentity.PipelineId, context.RunIdentity.PipelineName));
     }
 
@@ -50,9 +54,9 @@ internal static class ResilienceRuntime
     ///     The failure raised when a policy keeps asking for the same work to be repeated.
     /// </summary>
     public static InvalidOperationException
-        RepeatCeilingExceeded(IResiliencePolicy policy, string nodeId, ResilienceDecision decision, Exception lastFailure) =>
+        RepeatCeilingExceeded(IResiliencePolicy policy, string nodeId, ResilienceDecision decision, int ceiling, Exception lastFailure) =>
         new(
-            $"Resilience policy '{policy.GetType().FullName}' answered {decision} more than {MaxPolicyRepeats} times for the same work on node " +
+            $"Resilience policy '{policy.GetType().FullName}' answered {decision} more than {ceiling} times for the same work on node " +
             $"'{nodeId}'. A policy should stop repeating once the failure's CanRetry (or CanRestart) is false.",
             lastFailure);
 }

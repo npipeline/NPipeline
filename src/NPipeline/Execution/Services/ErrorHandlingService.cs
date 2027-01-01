@@ -196,9 +196,11 @@ public sealed class ErrorHandlingService : IErrorHandlingService
                 ThrowFinalFailure(nodeDefinition.Id, failure, attempt, cancellationToken);
             }
 
-            if (attempt > ResilienceRuntime.MaxPolicyRepeats)
+            var ceiling = ResilienceRuntime.RepeatCeiling(options.NodeRetry.MaxRetries);
+
+            if (attempt > ceiling)
                 throw new NodeExecutionException(nodeDefinition.Id, failure.Message,
-                    ResilienceRuntime.RepeatCeilingExceeded(policy, nodeDefinition.Id, decision, failure));
+                    ResilienceRuntime.RepeatCeilingExceeded(policy, nodeDefinition.Id, decision, ceiling, failure));
 
             ResilienceRuntime.ReportRetry(context, nodeDefinition.Id, RetryKind.NodeRetry, attempt, failure);
 

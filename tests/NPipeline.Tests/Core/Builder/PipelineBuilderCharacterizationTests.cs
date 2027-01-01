@@ -117,7 +117,7 @@ public sealed class PipelineBuilderCharacterizationTests
         var s = b.AddSource<InMemorySourceNode<int>, int>("s");
         var route = b.AddRoute<int>("myRoute");
         var k = b.AddSink<InMemorySinkNode<int>, int>("k");
-        b.Connect(s, route).Connect(route, k);
+        b.Connect(s, route).ConnectWhen(route, k, _ => true);
 
         var p = b.Build();
         p.Graph.Nodes.Should().Contain(n => n.Id == route.Id && n.Kind == NodeKind.Route);

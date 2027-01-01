@@ -10,6 +10,7 @@ using NPipeline.Graph.Validation;
 using NPipeline.Nodes;
 using NPipeline.Pipeline;
 using NPipeline.Reliability;
+using NPipeline.Tests.Reliability.Behavior;
 using ParallelOptions = NPipeline.Extensions.Parallelism.ParallelOptions;
 using BoundedQueuePolicy = NPipeline.Extensions.Parallelism.BoundedQueuePolicy;
 
@@ -46,6 +47,31 @@ public sealed class ResilienceConfigurationRuleTests
 
         builder.TryBuild(out _, out var result).Should().BeFalse();
         result.Issues.Should().Contain(i => i.Message.Contains(ErrorCodes.NodeRestartRequiresResumableStrategy));
+    }
+
+    [Fact]
+    public void NodeRestart_OnANodeInstanceWhoseOwnStrategyCannotResume_FailsTheBuild()
+    {
+        var builder = new PipelineBuilder();
+        var transform = WireNodeWithItsOwnStrategy(builder);
+        builder.AddPreconfiguredNodeInstance(transform.Id, new NodeWithNonResumableStrategy());
+
+        builder.TryBuild(out _, out var result).Should().BeFalse();
+
+        result.Errors.Should().ContainSingle().Which.Should()
+            .Contain(ErrorCodes.NodeRestartRequiresResumableStrategy).And.Contain(nameof(NonResumableStrategy));
+    }
+
+    [Fact]
+    public async Task NodeRestart_OnANodeTypeWhoseOwnStrategyCannotResume_FailsTheRunBeforeTheSourceIsRead()
+    {
+        // The builder has no instance to ask, and does not construct one to find out.
+        var read = false;
+
+        var act = () => BehaviorPipeline.RunAsync(b => WireNodeWithItsOwnStrategy(b, () => read = true));
+
+        (await act.Should().ThrowAsync<Exception>()).Which.ToString().Should().Contain(ErrorCodes.NodeRestartRequiresResumableStrategy);
+        read.Should().BeFalse();
     }
 
     [Fact]
@@ -168,6 +194,27 @@ public sealed class ResilienceConfigurationRuleTests
         public ValueTask<int> TransformAsync(int item, PipelineContext context, CancellationToken cancellationToken) => ValueTask.FromResult(item);
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private static TransformNodeHandle<int, int> WireNodeWithItsOwnStrategy(PipelineBuilder builder, Action? onRead = null)
+    {
+        var source = builder.AddSource(() => Enumerable.Range(1, 3).Select(i =>
+        {
+            onRead?.Invoke();
+            return i;
+        }), "source");
+
+        var transform = builder.AddTransform<NodeWithNonResumableStrategy, int, int>("transform");
+        builder.Connect(source, transform).Connect(transform, builder.AddSink<int>(_ => { }, "sink"));
+        builder.WithResilience(transform, o => o with { NodeRestart = new NodeRestartOptions { MaxRestarts = 1 } });
+        return transform;
+    }
+
+    private sealed class NodeWithNonResumableStrategy : TransformNode<int, int>, IExecutionStrategyProvider
+    {
+        public IExecutionStrategy DefaultExecutionStrategy { get; } = new NonResumableStrategy();
+
+        public override ValueTask<int> TransformAsync(int item, PipelineContext context, CancellationToken cancellationToken) => ValueTask.FromResult(item);
     }
 
     private sealed class NonResumableStrategy : IExecutionStrategy

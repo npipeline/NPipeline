@@ -220,6 +220,63 @@ public sealed class RestartBehaviorTests
         policy.Failures.Should().ContainSingle().Which.Should().Match<StreamFailure>(f => f.Checkpoint == 6 && f.Delivered == 6 && f.Attempt == 1);
     }
 
+    [Fact]
+    public async Task ResetAfterItems_AllowsMoreThanAHundredRestartsOverTheLifeOfAStream()
+    {
+        var sink = new CollectingSink<int>();
+        int[] items = [.. Enumerable.Range(1, 150)];
+
+        await BehaviorPipeline.RunAsync(b => Wire(b, StreamingSource<int>.Of(items), new FailsOnceOn(items), sink, "sequential",
+            new NodeRestartOptions { MaxRestarts = 3, ResetAfterItems = 1, Backoff = RetryBackoff.None }));
+
+        sink.Items.Should().Equal(items);
+    }
+
+    [Fact]
+    public async Task ResetAfterItems_DoesNotLetAnItemThatAlwaysFailsRestartTheNodeForever()
+    {
+        // Out of order, the items behind the failing one are delivered again after each restart, and so reset the count
+        // every time. The checkpoint cannot pass the failing item, which is what ends the run.
+        var transform = new FailsOneItemAfterTheOthers(1);
+
+        var run = BehaviorPipeline.RunAsync(b => Wire(b, StreamingSource<int>.Of(Enumerable.Range(1, 4)), transform, new CollectingSink<int>(),
+            "parallel-unordered", new NodeRestartOptions { MaxRestarts = 2, ResetAfterItems = 1, Backoff = RetryBackoff.None }));
+
+        _ = await ((Func<Task>)(() => run.WaitAsync(TimeSpan.FromSeconds(30)))).Should().ThrowAsync<PipelineException>();
+        transform.Failures.Should().BeLessThanOrEqualTo(101);
+    }
+
+    [Fact]
+    public async Task APolicyThatAlwaysRestarts_HitsTheSafetyCeilingAtOneItem()
+    {
+        var transform = new FlakyTransform(int.MaxValue);
+
+        var act = () => BehaviorPipeline.RunAsync(b =>
+        {
+            Wire(b, StreamingSource<int>.Of([1]), transform, new CollectingSink<int>(), "sequential",
+                new NodeRestartOptions { MaxRestarts = 1, Backoff = RetryBackoff.None });
+
+            _ = b.AddResiliencePolicy(new AlwaysRestarts());
+        });
+
+        Flatten((await act.Should().ThrowAsync<Exception>()).Which).Should().Contain(e =>
+            e is InvalidOperationException && e.Message.Contains(nameof(AlwaysRestarts)) && e.Message.Contains("100 times"));
+
+        transform.AttemptsFor(1).Should().Be(101);
+    }
+
+    [Fact]
+    public async Task ConfiguredRestartsAboveAHundred_AreAllUsed()
+    {
+        var transform = new FlakyTransform(int.MaxValue);
+
+        var act = () => BehaviorPipeline.RunAsync(b => Wire(b, StreamingSource<int>.Of([1]), transform, new CollectingSink<int>(), "sequential",
+            new NodeRestartOptions { MaxRestarts = 150, Backoff = RetryBackoff.None }));
+
+        Flatten((await act.Should().ThrowAsync<Exception>()).Which).Should().Contain(e => e is RetryExhaustedException);
+        transform.AttemptsFor(1).Should().Be(151);
+    }
+
     private static void Wire<TTransform>(PipelineBuilder builder, StreamingSource<int> source, TTransform transform, CollectingSink<int> sink,
         string strategy, NodeRestartOptions restart)
         where TTransform : ITransformNode<int, int>
@@ -304,6 +361,29 @@ public sealed class RestartBehaviorTests
             failure.Exception is InvalidDataException
                 ? ValueTask.FromResult(ResilienceDecision.DeadLetter)
                 : base.DecideItemFailureAsync(failure, cancellationToken);
+    }
+
+    private sealed class AlwaysRestarts : ResiliencePolicyBase
+    {
+        public override ValueTask<ResilienceDecision> DecideRestartAsync(StreamFailure failure, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(ResilienceDecision.RestartNode);
+    }
+
+    private sealed class FailsOneItemAfterTheOthers(int failingItem) : TransformNode<int, int>
+    {
+        private int _failures;
+
+        public int Failures => _failures;
+
+        public override async ValueTask<int> TransformAsync(int item, PipelineContext context, CancellationToken cancellationToken)
+        {
+            if (item != failingItem)
+                return item;
+
+            await Task.Delay(5, cancellationToken);
+            _ = Interlocked.Increment(ref _failures);
+            throw new TimeoutException();
+        }
     }
 
     private sealed class RecordingRestartPolicy : ResiliencePolicyBase

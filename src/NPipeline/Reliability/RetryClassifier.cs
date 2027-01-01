@@ -18,9 +18,9 @@ namespace NPipeline.Reliability;
 ///     </para>
 ///     <para>
 ///         Before judging, the classifier looks through the exceptions the pipeline wraps failures in:
-///         <see cref="NodeExecutionException" />, <see cref="PipelineExecutionException" />, an
-///         <see cref="AggregateException" /> with a single inner exception, and
-///         <see cref="TargetInvocationException" />. Without this, every node failure would look permanent.
+///         <see cref="NodeExecutionException" />, <see cref="PipelineExecutionException" />,
+///         <see cref="BranchHandlerException" />, an <see cref="AggregateException" /> with a single inner exception,
+///         and <see cref="TargetInvocationException" />. Without this, every node failure would look permanent.
 ///     </para>
 ///     <para>
 ///         Cancellation of the pipeline's own token is never transient, whatever the rules say.
@@ -52,8 +52,9 @@ public sealed class RetryClassifier
     }
 
     /// <summary>
-    ///     Treats as transient: <see cref="TimeoutException" />, <see cref="IOException" />,
-    ///     <see cref="SocketException" />, an <see cref="HttpRequestException" /> with no status or with status 408,
+    ///     Treats as transient: <see cref="TimeoutException" />, <see cref="IOException" /> (except a missing file,
+    ///     directory or drive, and a path that is too long), <see cref="SocketException" />, an
+    ///     <see cref="HttpRequestException" /> with no status or with status 408,
     ///     429, or 5xx, a <see cref="DbException" /> whose <see cref="DbException.IsTransient" /> is true, and a
     ///     <see cref="TaskCanceledException" /> not caused by the pipeline's token (a client timeout). Everything else
     ///     is permanent, including a <see cref="RetryExhaustedException" /> and an exception that NResilience already
@@ -124,7 +125,7 @@ public sealed class RetryClassifier
     {
         return exception switch
         {
-            NodeExecutionException or PipelineExecutionException or TargetInvocationException => exception.InnerException,
+            NodeExecutionException or PipelineExecutionException or BranchHandlerException or TargetInvocationException => exception.InnerException,
             AggregateException { InnerExceptions.Count: 1 } aggregate => aggregate.InnerExceptions[0],
             _ => null,
         };
@@ -135,6 +136,9 @@ public sealed class RetryClassifier
         return exception switch
         {
             TimeoutException => true,
+
+            // A path that does not exist, or is not valid, will not start to work on a retry.
+            FileNotFoundException or DirectoryNotFoundException or DriveNotFoundException or PathTooLongException => false,
             IOException => true,
             SocketException => true,
             HttpRequestException http => http.StatusCode is null || IsTransientStatus(http.StatusCode.Value),

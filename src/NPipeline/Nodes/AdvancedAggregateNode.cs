@@ -21,6 +21,10 @@ namespace NPipeline.Nodes;
 ///         historical, replayed or back-filled data aggregates correctly. Items that arrive after their window has
 ///         been emitted are dropped and counted in <see cref="LateItemsDropped" />.
 ///     </para>
+///     <para>
+///         A null item is aggregated like any other, so <see cref="GetKey" />, <see cref="Accumulate" /> and the timestamp
+///         extractor must accept null when the input can contain it.
+///     </para>
 /// </remarks>
 /// <typeparam name="TIn">The type of the input data.</typeparam>
 /// <typeparam name="TKey">The type of the key used for grouping. Must be not-null.</typeparam>
@@ -141,7 +145,13 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
         {
             await foreach (var obj in input.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                if (obj is not TIn item)
+                TIn item;
+
+                if (obj is TIn typed)
+                    item = typed;
+                else if (obj is null && default(TIn) is null)
+                    item = default!;
+                else
                     continue;
 
                 var timestamp = TimestampUtils.ResolveEventTime(item, _timestampExtractor);

@@ -186,7 +186,7 @@ public sealed class PipelineContext : IAsyncDisposable
 
         _configuredCancellationToken = config.CancellationToken;
         DeadLetterSink = config.DeadLetterSink;
-        ErrorHandlerFactory = config.ErrorHandlerFactory ?? new DefaultErrorHandlerFactory(loggerFactory);
+        ErrorHandlerFactory = config.ErrorHandlerFactory ?? new DefaultErrorHandlerFactory();
 
         RunIdentity = new PipelineRunIdentityContext(DateTime.UtcNow)
         {
@@ -328,6 +328,12 @@ public sealed class PipelineContext : IAsyncDisposable
     ///     The sink for items that have failed processing and have been redirected.
     /// </summary>
     public IDeadLetterSink? DeadLetterSink { get; internal set; }
+
+    /// <summary>
+    ///     The sink a run bound to <see cref="DeadLetterSink" />, with the caller's decorator already applied. A
+    ///     sub-pipeline inherits it, so that its own run does not decorate the same sink again.
+    /// </summary>
+    internal IDeadLetterSink? BoundDeadLetterSink { get; set; }
 
     /// <summary>
     ///     The factory for creating dead-letter sinks.

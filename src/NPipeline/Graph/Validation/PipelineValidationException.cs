@@ -1,9 +1,15 @@
+using NPipeline.ErrorHandling;
+
 namespace NPipeline.Graph.Validation;
 
 /// <summary>
 ///     Exception thrown when pipeline validation fails.
 /// </summary>
-public sealed class PipelineValidationException : Exception
+/// <remarks>
+///     A runner throws it as it is, without wrapping it in a <see cref="PipelineExecutionException" />, so
+///     <see cref="Result" /> can be read from what the run threw.
+/// </remarks>
+public sealed class PipelineValidationException : PipelineException
 {
     /// <summary>
     ///     Initializes a new instance of the <see cref="PipelineValidationException" /> class with a default message.

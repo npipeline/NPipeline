@@ -41,7 +41,7 @@ internal sealed class ResilienceOptionsRule : IGraphRule
             if (typeof(ITransformNode).IsAssignableFrom(node.NodeType))
             {
                 if ((nodeOptions ?? pipelineOptions).NodeRestart.MaxRestarts > 0
-                    && node.ExecutionStrategy is { } strategy and not ResilientExecutionStrategy and not IResumableExecutionStrategy)
+                    && ConfiguredStrategy(graph, node) is { } strategy and not IResumableExecutionStrategy)
                 {
                     issues.Add(new ValidationIssue(
                         ValidationSeverity.Error,
@@ -66,6 +66,20 @@ internal sealed class ResilienceOptionsRule : IGraphRule
         }
 
         return issues.ToImmutable();
+    }
+
+    /// <summary>
+    ///     The strategy the node will run through, or null when that is known only once the node is created: a node added by
+    ///     type may supply its own, and validation does not run its constructor to find out. The node restart strategy makes
+    ///     the same check when the run starts.
+    /// </summary>
+    private static IExecutionStrategy? ConfiguredStrategy(PipelineGraph graph, NodeDefinition node)
+    {
+        var configured = node.ExecutionStrategy is ResilientExecutionStrategy resilient
+            ? resilient.InnerStrategy
+            : node.ExecutionStrategy;
+
+        return configured ?? (graph.PreconfiguredNodeInstances.GetValueOrDefault(node.Id) as IExecutionStrategyProvider)?.DefaultExecutionStrategy;
     }
 
     private static ValidationIssue Unsupported(NodeDefinition node, string setting) =>

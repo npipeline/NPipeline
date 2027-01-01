@@ -21,6 +21,8 @@ Watermarks use the same event time as window assignment: the item's `ITimestampe
 
 Items arriving after their window closes are dropped to prevent multiple partial results. The number of dropped items is reported by the node's `LateItemsDropped` property.
 
+A null item is aggregated like any other. If the input can contain nulls, `GetKey`, `Accumulate`, and the `TimestampExtractor` must accept them.
+
 ## Writing an Aggregate Node
 
 Extend `AggregateNode<TIn, TKey, TResult>` when the accumulator type is the same as the result:

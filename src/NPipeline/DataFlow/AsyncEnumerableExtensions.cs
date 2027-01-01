@@ -8,6 +8,8 @@ namespace NPipeline.DataFlow;
 /// </summary>
 public static class AsyncEnumerableExtensions
 {
+    private const int MaxInitialBatchCapacity = 4096;
+
 #if !NET10_0
     /// <summary>
     ///     Asynchronously creates a <see cref="List{T}" /> from an <see cref="IAsyncEnumerable{T}" /> sequence.
@@ -22,7 +24,7 @@ public static class AsyncEnumerableExtensions
 
         var list = new List<T>();
 
-        await foreach (var item in source.WithCancellation(cancellationToken))
+        await foreach (var item in source.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             list.Add(item);
         }
@@ -61,7 +63,7 @@ public static class AsyncEnumerableExtensions
             throw new ArgumentOutOfRangeException(nameof(timespan), timespan, "The time window must be zero or more, or Timeout.InfiniteTimeSpan.");
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var channel = Channel.CreateBounded<T>(new BoundedChannelOptions(Math.Max(batchSize * 2, 1))
+        var channel = Channel.CreateBounded<T>(new BoundedChannelOptions((int)Math.Min(batchSize * 2L, int.MaxValue))
         {
             SingleReader = true,
             SingleWriter = true,
@@ -97,7 +99,8 @@ public static class AsyncEnumerableExtensions
 
             while (await reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false)) // throws the producer's error
             {
-                var batch = new List<T>(batchSize);
+                // A huge batch size means "batch by time only", so it must not be allocated up front.
+                var batch = new List<T>(Math.Min(batchSize, MaxInitialBatchCapacity));
 
                 while (batch.Count < batchSize && reader.TryRead(out var item))
                     batch.Add(item);
@@ -161,7 +164,7 @@ public static class AsyncEnumerableExtensions
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        await foreach (var batch in source.WithCancellation(cancellationToken))
+        await foreach (var batch in source.WithCancellation(cancellationToken).ConfigureAwait(false))
         foreach (var item in batch)
         {
             cancellationToken.ThrowIfCancellationRequested();

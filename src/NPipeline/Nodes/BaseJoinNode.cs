@@ -10,6 +10,10 @@ namespace NPipeline.Nodes;
 /// <summary>
 ///     Base class for join nodes that provides common functionality for processing two input streams.
 /// </summary>
+/// <remarks>
+///     A join reads both inputs as one stream and tells them apart by item type. A null item has no type, so it belongs to
+///     neither input and is ignored: no join type emits it, not even an outer join.
+/// </remarks>
 /// <typeparam name="TKey">The type of the key used for joining. Must be not-null.</typeparam>
 /// <typeparam name="TIn1">The type of the data from the first input stream.</typeparam>
 /// <typeparam name="TIn2">The type of the data from the second input stream.</typeparam>
@@ -56,7 +60,7 @@ public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> : IJoinNode where TKe
 
         async IAsyncEnumerable<object?> ToObjectStream(IAsyncEnumerable<TOut> source, [EnumeratorCancellation] CancellationToken ct = default)
         {
-            await foreach (var item in source.WithCancellation(ct))
+            await foreach (var item in source.WithCancellation(ct).ConfigureAwait(false))
             {
                 yield return item;
             }

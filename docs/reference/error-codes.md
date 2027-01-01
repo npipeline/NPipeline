@@ -80,6 +80,7 @@ NPipeline error codes follow the pattern `NPxxxx` where the first two digits ind
 | NP0425 | NodeRestartRequiresResumableStrategy | A transform has `NodeRestart.MaxRestarts` above zero, but its execution strategy does not implement `IResumableExecutionStrategy`. Use a resumable strategy, or set `MaxRestarts` to 0 for that node. |
 | NP0426 | DuplicateJoinKey | A one-to-one keyed join dead-letters an item because its key was a duplicate: the key had already matched, or the same input already had an item waiting for it. The join does not fail; the item goes to the dead-letter sink as a `DuplicateJoinKeyException`. Use `Drop` or `EmitAsUnmatched` if duplicates are expected. |
 | NP0427 | JoinOptionsRequireOneToOne | A keyed join sets `DuplicateKeyPolicy` or `MaxMatchedKeys`, which apply only to one-to-one joins, while `Cardinality` is `ManyToMany`. Set `Cardinality = JoinCardinality.OneToOne`, or remove the options. |
+| NP0428 | RouteEdgeHasNoRule | An edge leaves a route node, but no route rule can send an item to it, usually because it was added with `Connect`. Use `ConnectWhen` or `ConnectOtherwise`. To send the target every item, connect it to the node before the route. |
 
 ## NP05xx - Resource Management Errors
 

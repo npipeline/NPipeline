@@ -160,6 +160,7 @@ public sealed class CompositeTransformNode<TIn, TOut, TDefinition>
         if (_contextConfiguration.InheritDeadLetterDecorator)
         {
             subContext.DeadLetterSink = parentContext.DeadLetterSink;
+            subContext.BoundDeadLetterSink = parentContext.BoundDeadLetterSink;
 
             if (parentContext.Properties.TryGetValue(PipelineContextKeys.DeadLetterSinkDecorator, out var decorator))
                 subContext.Properties[PipelineContextKeys.DeadLetterSinkDecorator] = decorator;

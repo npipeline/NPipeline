@@ -57,6 +57,24 @@ public sealed class DiHandlerFactoryTests
         factory.CallerOwnsCreatedInstance(unrelated).Should().BeTrue("an instance the factory never handed out is the caller's");
     }
 
+    [Fact]
+    public void CreateDeadLetterSink_WhenADependencyIsMissing_ThrowsInsteadOfReturningNull()
+    {
+        var factory = new DiHandlerFactory(new ServiceCollection().BuildServiceProvider());
+
+        var act = () => factory.CreateDeadLetterSink(typeof(SinkWithADependency));
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{nameof(SinkDependency)}*");
+    }
+
+    private sealed class SinkDependency;
+
+    private sealed class SinkWithADependency(SinkDependency dependency) : IDeadLetterSink
+    {
+        public Task HandleAsync(DeadLetterEnvelope envelope, PipelineContext context, CancellationToken cancellationToken) =>
+            Task.FromResult(dependency);
+    }
+
     private sealed class DisposableDeadLetterSink : IDeadLetterSink, IAsyncDisposable
     {
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

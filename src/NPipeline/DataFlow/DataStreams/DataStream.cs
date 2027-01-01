@@ -38,7 +38,7 @@ public sealed class DataStream<T>(IAsyncEnumerable<T> stream, string streamName 
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        await foreach (var item in _stream.WithCancellation(cancellationToken))
+        await foreach (var item in _stream.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             yield return item;
         }

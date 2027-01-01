@@ -178,6 +178,8 @@ Register your own with `AddScoped`, not `TryAddScoped`:
 services.AddScoped<IExecutionObserver, MyAuditObserver>();
 ```
 
+An observer can't fail the run. If one throws, NPipeline logs the exception as a warning and continues.
+
 ### Registration Methods
 
 **Default (logging sinks):**

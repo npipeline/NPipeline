@@ -1,7 +1,7 @@
+using System.Runtime.ExceptionServices;
 using NPipeline.ErrorHandling;
 using NPipeline.Observability.Logging;
 using NPipeline.Pipeline;
-using NPipeline.Reliability;
 
 namespace NPipeline.Nodes;
 
@@ -19,14 +19,15 @@ namespace NPipeline.Nodes;
 ///     <list type="bullet">
 ///         <item>
 ///             <description>
-///                 <see cref="BranchErrorHandlingMode.RouteToErrorHandler" /> (default): Exceptions are wrapped in
-///                 <see cref="BranchHandlerException" /> and routed through the pipeline's error handling system.
+///                 <see cref="BranchErrorHandlingMode.RouteToErrorHandler" /> (default): The item fails with a
+///                 <see cref="BranchHandlerException" />, and the node's resilience policy decides what happens to it,
+///                 as for any transform: retry, skip, dead-letter, or fail.
 ///             </description>
 ///         </item>
 ///         <item>
 ///             <description>
-///                 <see cref="BranchErrorHandlingMode.CollectAndThrow" />: All branch exceptions are collected and thrown
-///                 as an <see cref="AggregateException" /> after all branches complete.
+///                 <see cref="BranchErrorHandlingMode.CollectAndThrow" />: As above, but the item fails with an
+///                 <see cref="AggregateException" /> that holds the exception of every handler that failed.
 ///             </description>
 ///         </item>
 ///         <item>
@@ -36,8 +37,13 @@ namespace NPipeline.Nodes;
 ///             </description>
 ///         </item>
 ///     </list>
+///     <para>
+///         Every handler runs to completion, whether or not another one fails. An item retry runs only the handlers
+///         that failed, so a handler that succeeded does not see the item again. A node restart runs all of them again
+///         for the items in flight.
+///     </para>
 /// </remarks>
-public sealed class BranchNode<T> : TransformNode<T, T>
+public sealed class BranchNode<T> : TransformNode<T, T>, IPartialRetryTransform<T, T>
 {
     private readonly List<Func<T, Task>> _outputHandlers = [];
     private readonly object _syncLock = new();
@@ -69,34 +75,56 @@ public sealed class BranchNode<T> : TransformNode<T, T>
     }
 
     /// <inheritdoc />
-    public override async ValueTask<T> TransformAsync(T item, PipelineContext context, CancellationToken cancellationToken)
+    public override ValueTask<T> TransformAsync(T item, PipelineContext context, CancellationToken cancellationToken) =>
+        RunHandlersAsync(item, null, context, cancellationToken);
+
+    ValueTask<T> IPartialRetryTransform<T, T>.RetryAsync(T item, Exception previousFailure, PipelineContext context, CancellationToken cancellationToken) =>
+        RunHandlersAsync(item, FailedBranches(previousFailure), context, cancellationToken);
+
+    /// <summary>
+    ///     Runs the handlers at the indexes in <paramref name="only" />, or every handler when it is null, and returns the
+    ///     item unchanged.
+    /// </summary>
+    private async ValueTask<T> RunHandlersAsync(T item, IReadOnlyList<int>? only, PipelineContext context, CancellationToken cancellationToken)
     {
         var handlers = _frozen ?? Freeze();
+        var count = only?.Count ?? handlers.Length;
 
-        if (handlers.Length == 0)
+        if (count == 0)
             return item;
 
-        if (ErrorHandlingMode == BranchErrorHandlingMode.CollectAndThrow)
+        if (count == 1 && ErrorHandlingMode != BranchErrorHandlingMode.CollectAndThrow)
         {
-            // For CollectAndThrow, we need to collect all exceptions and throw them as an AggregateException
-            await ExecuteWithCollectedExceptionsAsync(handlers, item, context, cancellationToken).ConfigureAwait(false);
+            await RunHandlerAsync(handlers, only?[0] ?? 0, item, context, cancellationToken).ConfigureAwait(false);
+            return item;
         }
-        else if (handlers.Length == 1)
-        {
-            await BranchHandlerAsync(handlers[0], 0, item, context, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            var branchTasks = new Task[handlers.Length];
 
-            for (var i = 0; i < handlers.Length; i++)
-                branchTasks[i] = BranchHandlerAsync(handlers[i], i, item, context, cancellationToken);
+        var branchTasks = new Task[count];
 
+        for (var i = 0; i < count; i++)
+            branchTasks[i] = RunHandlerAsync(handlers, only?[i] ?? i, item, context, cancellationToken);
+
+        try
+        {
             await Task.WhenAll(branchTasks).ConfigureAwait(false);
         }
+        catch
+        {
+            await ThrowFailuresAsync(branchTasks, context).ConfigureAwait(false);
+        }
 
-        // Return the original item unchanged to the main pipeline
         return item;
+    }
+
+    private static IReadOnlyList<int>? FailedBranches(Exception failure)
+    {
+        return failure switch
+        {
+            BranchHandlerException branch => branch.FailedBranchIndexes,
+            AggregateException aggregate when aggregate.InnerExceptions.All(static e => e is BranchHandlerException) =>
+                [.. aggregate.InnerExceptions.Select(static e => ((BranchHandlerException)e).BranchIndex)],
+            _ => null,
+        };
     }
 
     private Func<T, Task>[] Freeze()
@@ -108,43 +136,39 @@ public sealed class BranchNode<T> : TransformNode<T, T>
         }
     }
 
-    private async Task ExecuteWithCollectedExceptionsAsync(
-        Func<T, Task>[] handlers,
-        T item,
-        PipelineContext context,
-        CancellationToken cancellationToken)
+    /// <summary>
+    ///     Throws what the finished branches failed with, as the error handling mode asks.
+    /// </summary>
+    private async Task ThrowFailuresAsync(Task[] branchTasks, PipelineContext context)
     {
-        var branchTasks = new Task[handlers.Length];
+        // Each failing branch faulted its own task, so the failures are gathered only when there are any: the
+        // common, successful path allocates nothing beyond the task array.
+        List<BranchHandlerException> failures = [];
 
-        for (var i = 0; i < handlers.Length; i++)
-            branchTasks[i] = ExecuteCollectedBranchAsync(handlers[i], i, item, context, cancellationToken);
-
-        try
+        foreach (var task in branchTasks)
         {
-            await Task.WhenAll(branchTasks).ConfigureAwait(false);
+            // A cancellation of this run, or anything other than a handler failure, propagates as it is.
+            if (task.IsCanceled || task.Exception?.InnerException is { } other && other is not BranchHandlerException)
+                await task.ConfigureAwait(false);
+
+            if (task.Exception?.InnerException is BranchHandlerException failure)
+                failures.Add(failure);
         }
-        catch
-        {
-            // Each failing branch faulted its own task, so the failures are gathered only when there are any: the
-            // common, successful path allocates nothing beyond the task array.
-            List<BranchHandlerException>? failures = null;
 
-            foreach (var task in branchTasks)
-            {
-                // A cancellation of this run, or anything other than a handler failure, propagates as it is.
-                if (task.IsCanceled || task.Exception?.InnerException is { } other && other is not BranchHandlerException)
-                    await task.ConfigureAwait(false);
+        if (ErrorHandlingMode == BranchErrorHandlingMode.CollectAndThrow)
+            throw new AggregateException("One or more branch handlers failed.", failures);
 
-                if (task.Exception?.InnerException is BranchHandlerException failure)
-                    (failures ??= []).Add(failure);
-            }
+        // The item fails with one exception, so the others are logged here or nobody would see them.
+        foreach (var failure in failures.Skip(1))
+            LogBranchException(failure, context, "Another handler failed for the same item, and the item fails with that exception.");
 
-            throw new AggregateException("One or more branch handlers failed.", failures!);
-        }
+        var first = failures[0];
+        first.FailedBranchIndexes = [.. failures.Select(static f => f.BranchIndex)];
+        ExceptionDispatchInfo.Throw(first);
     }
 
-    private async Task ExecuteCollectedBranchAsync(
-        Func<T, Task> handler,
+    private async Task RunHandlerAsync(
+        Func<T, Task>[] handlers,
         int branchIndex,
         T item,
         PipelineContext context,
@@ -154,37 +178,16 @@ public sealed class BranchNode<T> : TransformNode<T, T>
 
         try
         {
-            await handler(item).ConfigureAwait(false);
+            await handlers[branchIndex](item).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            throw new BranchHandlerException(ResolveNodeId(context), branchIndex, item, ex);
-        }
-        finally
-        {
-            branchActivity.Dispose();
-        }
-    }
+            var failure = new BranchHandlerException(ResolveNodeId(context), branchIndex, item, ex);
 
-    private async Task BranchHandlerAsync(
-        Func<T, Task> handler,
-        int branchIndex,
-        T item,
-        PipelineContext context,
-        CancellationToken cancellationToken)
-    {
-        var branchActivity = context.Observability.Tracer.StartActivity(GetActivityNames(context)[branchIndex]);
+            if (ErrorHandlingMode != BranchErrorHandlingMode.LogAndContinue)
+                throw failure;
 
-        try
-        {
-            try
-            {
-                await handler(item).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                await HandleBranchExceptionAsync(ex, branchIndex, item, context, cancellationToken).ConfigureAwait(false);
-            }
+            LogBranchException(failure, context);
         }
         finally
         {
@@ -214,73 +217,6 @@ public sealed class BranchNode<T> : TransformNode<T, T>
 
         _activityNames = new ActivityNameCache(nodeId, built);
         return built;
-    }
-
-    private async Task HandleBranchExceptionAsync(
-        Exception ex,
-        int branchIndex,
-        T item,
-        PipelineContext context,
-        CancellationToken cancellationToken)
-    {
-        var branchException = new BranchHandlerException(ResolveNodeId(context), branchIndex, item, ex);
-
-        switch (ErrorHandlingMode)
-        {
-            case BranchErrorHandlingMode.RouteToErrorHandler:
-                await RouteToResiliencePolicyAsync(branchException, context, cancellationToken).ConfigureAwait(false);
-                break;
-
-            case BranchErrorHandlingMode.CollectAndThrow:
-                // This should not be reached - CollectAndThrow is handled in ExecuteWithCollectedExceptionsAsync
-                throw branchException;
-
-            case BranchErrorHandlingMode.LogAndContinue:
-                LogBranchException(branchException, context);
-                break;
-
-            default:
-                // This should never happen with a valid enum value
-                LogBranchException(branchException, context, $"Unknown error handling mode: {ErrorHandlingMode}. Treating as LogAndContinue.");
-                break;
-        }
-    }
-
-    private async Task RouteToResiliencePolicyAsync(
-        BranchHandlerException branchException,
-        PipelineContext context,
-        CancellationToken cancellationToken)
-    {
-        var decision = await ResilienceRuntime.ResolvePolicy(context, branchException.NodeId)
-            .DecideRestartAsync(new StreamFailure
-            {
-                NodeId = branchException.NodeId,
-                Exception = branchException,
-                Attempt = 1,
-                MaxRestarts = context.ExecutionConfiguration.GetResilienceOptions(branchException.NodeId).NodeRestart.MaxRestarts,
-                Context = context,
-            }, cancellationToken)
-            .ConfigureAwait(false);
-
-        switch (decision)
-        {
-            case ResilienceDecision.Fail:
-                throw branchException;
-
-            case ResilienceDecision.ContinueWithoutNode:
-                // Log and continue - the resilience policy has decided to skip this branch failure.
-                LogBranchException(branchException, context, "Resilience policy decided to continue without node.");
-                break;
-
-            case ResilienceDecision.RestartNode:
-                // For branch handlers, restart doesn't make sense - treat as continue
-                LogBranchException(branchException, context, "RestartNode decision received for branch handler; treating as ContinueWithoutNode.");
-                break;
-
-            default:
-                // Unknown decision - fail to be safe
-                throw branchException;
-        }
     }
 
     /// <summary>
@@ -327,14 +263,15 @@ public sealed class BranchNode<T> : TransformNode<T, T>
 public enum BranchErrorHandlingMode
 {
     /// <summary>
-    ///     Route exceptions through the configured <see cref="Reliability.IResiliencePolicy" />.
+    ///     Fail the item with a <see cref="BranchHandlerException" />, and let the configured
+    ///     <see cref="Reliability.IResiliencePolicy" /> decide what happens to it, as for any other transform.
     ///     This is the default and recommended mode.
     /// </summary>
     RouteToErrorHandler,
 
     /// <summary>
-    ///     Collect all branch exceptions and throw them as an <see cref="AggregateException" /> after all branches complete.
-    ///     Use this when you want all branches to attempt execution even if some fail.
+    ///     Fail the item with an <see cref="AggregateException" /> that holds the exception of every handler that failed.
+    ///     Use this when the policy, or the reader of a dead letter, needs every failure and not only the first.
     /// </summary>
     CollectAndThrow,
 

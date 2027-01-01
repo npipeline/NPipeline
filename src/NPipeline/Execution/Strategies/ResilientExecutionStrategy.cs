@@ -87,6 +87,11 @@ internal sealed class ResilientExecutionStrategy(IExecutionStrategy? innerStrate
             // restarts == restarts counted against MaxRestarts; the run in progress is restarts + 1.
             var restarts = 0;
             var totalRestarts = 0;
+
+            // Restarts in a row that resumed at the same item. Only these count against the repeat ceiling: once the
+            // checkpoint moves on, the next restart is for different work.
+            var restartsAtCheckpoint = 0;
+            long lastRestartCheckpoint = 0;
             long delivered = 0;
             long deliveredSinceRestart = 0;
 
@@ -170,9 +175,18 @@ internal sealed class ResilientExecutionStrategy(IExecutionStrategy? innerStrate
                             throw new RetryExhaustedException(nodeId, totalRestarts + 1, ex);
                         }
 
-                        if (totalRestarts >= ResilienceRuntime.MaxPolicyRepeats)
-                            throw ResilienceRuntime.RepeatCeilingExceeded(policy, nodeId, decision, ex);
+                        if (checkpoint.Watermark > lastRestartCheckpoint)
+                        {
+                            lastRestartCheckpoint = checkpoint.Watermark;
+                            restartsAtCheckpoint = 0;
+                        }
 
+                        var ceiling = ResilienceRuntime.RepeatCeiling(restartOptions.MaxRestarts);
+
+                        if (restartsAtCheckpoint >= ceiling)
+                            throw ResilienceRuntime.RepeatCeilingExceeded(policy, nodeId, decision, ceiling, ex);
+
+                        restartsAtCheckpoint++;
                         restarts++;
                         totalRestarts++;
                         deliveredSinceRestart = 0;

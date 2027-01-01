@@ -26,7 +26,7 @@ ResiliencePolicyBuilder
 
 If no dead-letter sink is configured when an item is dead-lettered, the node fails with `DeadLetterSinkNotConfiguredException` ([NP0424](../reference/error-codes.md)), and the original failure is its inner exception. NPipeline never drops the item silently. Add a sink with `builder.AddDeadLetterSink(...)`, or have the policy return `Skip` to discard the item.
 
-If a transform's options set `OnItemFailure = ItemFailureAction.DeadLetter` and no dead-letter sink is configured, the run fails with `DeadLetterSinkNotConfiguredException` before any node starts.
+If a transform's options set `OnItemFailure = ItemFailureAction.DeadLetter` and no dead-letter sink is configured, the run fails with `DeadLetterSinkNotConfiguredException` before any node starts. This check covers every node that processes items one at a time: transforms, lookups, branches, routes, and composites.
 
 ## The DeadLetterEnvelope
 
@@ -101,6 +101,14 @@ Or register by type (resolved via DI):
 
 ```csharp
 builder.AddDeadLetterSink<BoundedInMemoryDeadLetterSink>();
+```
+
+Without dependency injection, the type needs a public parameterless constructor. If the sink can't be created, the run fails before any node starts, with an error that names the type and the cause.
+
+To use one sink for whichever pipeline a context runs, set it on the context. A sink that the pipeline adds itself takes precedence:
+
+```csharp
+var context = new PipelineContext(PipelineContextConfiguration.WithErrorHandling(deadLetterSink));
 ```
 
 ## Custom Dead-Letter Sinks

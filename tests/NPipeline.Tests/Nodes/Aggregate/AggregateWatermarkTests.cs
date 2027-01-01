@@ -257,4 +257,30 @@ public sealed class AggregateWatermarkTests
         results.Should().HaveCount(100).And.AllSatisfy(sum => sum.Should().Be(100));
         maxActiveMidway.Should().BeLessThanOrEqualTo(2);
     }
+
+    private sealed class CountNode<T>() : AdvancedAggregateNode<T, int, int, int>(
+        new AggregateNodeConfiguration<T>(WindowAssigner.Tumbling(TimeSpan.FromDays(3650)), _ => DateTimeOffset.UnixEpoch))
+    {
+        public override int GetKey(T item) => 1;
+        public override int CreateAccumulator() => 0;
+        public override int Accumulate(int accumulator, T item) => accumulator + 1;
+        public override int GetResult(int accumulator) => accumulator;
+    }
+
+    [Fact]
+    public async Task Aggregate_NullItems_AreAggregatedWhenTheInputTypeAllowsThem()
+    {
+        object?[] items = ["a", null, "b"];
+
+        var strings = (IAsyncEnumerable<object?>)(await new CountNode<string?>().ExecuteAsync(items.ToAsyncEnumerable()))!;
+        (await strings.ToListAsync()).Should().Equal(3);
+
+        object?[] numbers = [1, null, 2];
+
+        var nullable = (IAsyncEnumerable<object?>)(await new CountNode<int?>().ExecuteAsync(numbers.ToAsyncEnumerable()))!;
+        (await nullable.ToListAsync()).Should().Equal(3);
+
+        var notNullable = (IAsyncEnumerable<object?>)(await new CountNode<int>().ExecuteAsync(numbers.ToAsyncEnumerable()))!;
+        (await notNullable.ToListAsync()).Should().Equal(2);
+    }
 }

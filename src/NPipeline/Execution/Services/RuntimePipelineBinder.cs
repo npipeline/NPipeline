@@ -93,8 +93,12 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
         overriddenGraph = ApplyRuntimeLineageOptionsOverride(overriddenGraph, context);
         overriddenGraph = NormalizeRuntimeExecutionAnnotations(overriddenGraph);
 
-        var deadLetterSink = ResolveDeadLetterSink(overriddenGraph, context.ErrorHandlerFactory, runOwned);
-        deadLetterSink = ApplyDeadLetterSinkDecorator(context, deadLetterSink);
+        var deadLetterSink = ResolveDeadLetterSink(overriddenGraph, context, runOwned);
+
+        // A sink this context already bound, or inherited from the parent pipeline's run, has the decorator applied.
+        if (deadLetterSink is null || !ReferenceEquals(deadLetterSink, context.BoundDeadLetterSink))
+            deadLetterSink = ApplyDeadLetterSinkDecorator(context, deadLetterSink);
+
         var resiliencePolicy = ResolveResiliencePolicy(overriddenGraph, context, runOwned);
 
         var itemLevelLineageEnabled = overriddenGraph.Lineage.ItemLevelLineageEnabled;
@@ -389,17 +393,34 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
         return lineageSink;
     }
 
-    private static IDeadLetterSink? ResolveDeadLetterSink(PipelineGraph graph, IErrorHandlerFactory errorHandlerFactory, List<object> runOwned)
+    private static IDeadLetterSink? ResolveDeadLetterSink(PipelineGraph graph, PipelineContext context, List<object> runOwned)
     {
         if (graph.ErrorHandling.DeadLetterSink is not null)
             return graph.ErrorHandling.DeadLetterSink;
 
-        if (graph.ErrorHandling.DeadLetterSinkType is null)
-            return null;
+        if (graph.ErrorHandling.DeadLetterSinkType is not { } sinkType)
+            return context.DeadLetterSink;
 
-        var created = errorHandlerFactory.CreateDeadLetterSink(graph.ErrorHandling.DeadLetterSinkType);
+        var factory = context.ErrorHandlerFactory;
+        IDeadLetterSink? created;
 
-        if (created is not null && errorHandlerFactory.CallerOwnsCreatedInstance(created))
+        try
+        {
+            created = factory.CreateDeadLetterSink(sinkType);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"Unable to create the dead-letter sink '{sinkType.FullName}'. {ex.Message}", ex);
+        }
+
+        if (created is null)
+        {
+            throw new InvalidOperationException(
+                $"Unable to create the dead-letter sink '{sinkType.FullName}': {factory.GetType().Name} returned no instance. " +
+                $"Check that the type implements {nameof(IDeadLetterSink)}.");
+        }
+
+        if (factory.CallerOwnsCreatedInstance(created))
             runOwned.Add(created);
 
         return created;

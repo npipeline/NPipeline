@@ -11,7 +11,7 @@ public static class PipelineBuilderExtensions
     /// <summary>
     ///     Adds a tap node to the pipeline, which taps into data flow to send copies to a sink for monitoring purposes.
     ///     This allows for side-channel processing (monitoring, logging, etc.) without affecting the main data flow.
-    ///     For general-purpose branching to multiple pathways, use <see cref="AddBranch{T}(PipelineBuilder, Func{T, Task}, string?)" /> instead.
+    ///     For general-purpose branching to multiple pathways, use <see cref="AddBranch{T}(PipelineBuilder, Func{T, Task}, string?, BranchErrorHandlingMode)" /> instead.
     /// </summary>
     /// <typeparam name="T">The type of data being processed.</typeparam>
     /// <param name="builder">The pipeline builder.</param>
@@ -35,7 +35,7 @@ public static class PipelineBuilderExtensions
     /// <summary>
     ///     Adds a tap node to the pipeline, which taps into data flow to send copies to a sink for monitoring purposes.
     ///     This allows for side-channel processing (monitoring, logging, etc.) without affecting the main data flow.
-    ///     For general-purpose branching to multiple pathways, use <see cref="AddBranch{T}(PipelineBuilder, Func{T, Task}, string?)" /> instead.
+    ///     For general-purpose branching to multiple pathways, use <see cref="AddBranch{T}(PipelineBuilder, Func{T, Task}, string?, BranchErrorHandlingMode)" /> instead.
     /// </summary>
     /// <typeparam name="T">The type of data being processed.</typeparam>
     /// <param name="builder">The pipeline builder.</param>
@@ -62,13 +62,15 @@ public static class PipelineBuilderExtensions
     /// <param name="builder">The pipeline builder.</param>
     /// <param name="outputHandler">An async function that processes the data item.</param>
     /// <param name="name">An optional descriptive name for the node. If null, a default name is used.</param>
+    /// <param name="errorHandlingMode">What happens to an item when a handler throws.</param>
     /// <returns>A handle to the newly added branch node.</returns>
-    public static TransformNodeHandle<T, T> AddBranch<T>(this PipelineBuilder builder, Func<T, Task> outputHandler, string? name = null)
+    public static TransformNodeHandle<T, T> AddBranch<T>(this PipelineBuilder builder, Func<T, Task> outputHandler, string? name = null,
+        BranchErrorHandlingMode errorHandlingMode = BranchErrorHandlingMode.RouteToErrorHandler)
     {
         ArgumentNullException.ThrowIfNull(outputHandler);
 
         var handle = builder.AddTransformWithKind<BranchNode<T>, T, T>(NodeKind.Branch, name ?? "Tee");
-        var node = new BranchNode<T>();
+        var node = new BranchNode<T> { ErrorHandlingMode = errorHandlingMode };
         builder.RegisterBuilderDisposable(node);
         node.AddOutput(outputHandler);
         _ = builder.AddPreconfiguredNodeInstance(handle.Id, node);
@@ -84,13 +86,15 @@ public static class PipelineBuilderExtensions
     /// <param name="builder">The pipeline builder.</param>
     /// <param name="outputHandlers">A collection of async functions that process the data item.</param>
     /// <param name="name">An optional descriptive name for the node. If null, a default name is used.</param>
+    /// <param name="errorHandlingMode">What happens to an item when a handler throws.</param>
     /// <returns>A handle to the newly added branch node.</returns>
-    public static TransformNodeHandle<T, T> AddBranch<T>(this PipelineBuilder builder, IEnumerable<Func<T, Task>> outputHandlers, string? name = null)
+    public static TransformNodeHandle<T, T> AddBranch<T>(this PipelineBuilder builder, IEnumerable<Func<T, Task>> outputHandlers, string? name = null,
+        BranchErrorHandlingMode errorHandlingMode = BranchErrorHandlingMode.RouteToErrorHandler)
     {
         ArgumentNullException.ThrowIfNull(outputHandlers);
 
         var handle = builder.AddTransformWithKind<BranchNode<T>, T, T>(NodeKind.Branch, name ?? "Tee");
-        var node = new BranchNode<T>();
+        var node = new BranchNode<T> { ErrorHandlingMode = errorHandlingMode };
         builder.RegisterBuilderDisposable(node);
 
         foreach (var handler in outputHandlers)

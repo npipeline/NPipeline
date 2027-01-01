@@ -85,6 +85,21 @@ public sealed class NodeRetryBehaviorTests
         observer.Retries.Select(e => e.Attempt).Should().Equal(1, 2);
     }
 
+    [Fact]
+    public async Task ConfiguredNodeRetriesAboveAHundred_AreAllUsed()
+    {
+        var source = new NeverOpensSource();
+
+        var act = () => BehaviorPipeline.RunAsync(b =>
+        {
+            WireSource(b, source, new CollectingSink<int>());
+            _ = b.WithResilience(o => o with { NodeRetry = new NodeRetryOptions { MaxRetries = 150, Backoff = RetryBackoff.None } });
+        });
+
+        (await act.Should().ThrowAsync<NodeExecutionException>()).Which.InnerException.Should().BeOfType<RetryExhaustedException>();
+        source.Opens.Should().Be(151);
+    }
+
     private static void WireSource<TSource>(PipelineBuilder builder, TSource source, CollectingSink<int> sink)
         where TSource : ISourceNode<int>
     {
@@ -374,6 +389,17 @@ public sealed class NodeRetryBehaviorTests
         {
             _ = Interlocked.Increment(ref _nodeDecisions);
             return ValueTask.FromResult(ResilienceDecision.Retry);
+        }
+    }
+
+    private sealed class NeverOpensSource : SourceNode<int>
+    {
+        public int Opens { get; private set; }
+
+        public override IDataStream<int> OpenStream(PipelineContext context, CancellationToken cancellationToken)
+        {
+            Opens++;
+            throw new TimeoutException();
         }
     }
 }

@@ -20,6 +20,7 @@ public static class PipelineGraphValidator
         new JoinInputsRule(),
         new CycleDetectionRule(),
         new ResilienceOptionsRule(),
+        new RouteEdgesRule(),
     ];
 
     // Extended rules (enabled by default, opt-out via builder.WithoutExtendedValidation())

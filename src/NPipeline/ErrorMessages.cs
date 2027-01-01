@@ -351,6 +351,18 @@ internal static class ErrorMessages
         $"or set NodeRestart.MaxRestarts to 0 for this node. " +
         $"See: {DocsBaseUrl}#{ErrorCodes.NodeRestartRequiresResumableStrategy}";
 
+    public static string RouteEdgeHasNoRule(string routeName, string targetName, string? outputName)
+    {
+        var problem = outputName is null
+            ? $"Route node '{routeName}' is connected to '{targetName}' with Connect, which has no route rule, so '{targetName}' would never receive an item."
+            : $"Route node '{routeName}' is connected to '{targetName}' through output '{outputName}', but no route rule sends items to that output, so '{targetName}' would never receive an item.";
+
+        return $"[{ErrorCodes.RouteEdgeHasNoRule}] {problem} " +
+               "Use ConnectWhen to send it the items that match a condition, or ConnectOtherwise to send it the items that match no other rule. " +
+               "To send it every item, connect it to the node before the route. " +
+               $"See: {DocsBaseUrl}#{ErrorCodes.RouteEdgeHasNoRule}";
+    }
+
     #endregion
 
     #region Resource and Capacity Errors (NP05xx)

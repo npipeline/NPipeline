@@ -49,6 +49,8 @@ In this configuration:
 - items matching `international` go to `international-sink`
 - items matching neither go to `standard-sink`
 
+Every edge from a route node needs a rule. A plain `Connect(route, target)` fails validation ([NP0428](../reference/error-codes.md)), because no rule would ever send an item to the target. To send every item to a node, connect it to the node before the route.
+
 ## Match Modes
 
 `RouteOptions<T>` supports two match modes:

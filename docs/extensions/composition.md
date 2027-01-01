@@ -171,7 +171,7 @@ A composite node is a transform node that runs a complete sub-pipeline for each 
 
 When a sub-pipeline's retries run out, it throws `RetryExhaustedException`. `RetryClassifier.Default` classifies that exception as permanent, so the parent's default item retry doesn't multiply the sub-pipeline's attempts. A transient failure that the sub-pipeline doesn't retry reaches the parent as transient, because the classifier looks through `NodeExecutionException` and `PipelineExecutionException`.
 
-The sub-pipeline has no dead-letter sink unless you add one in its definition or set `InheritDeadLetterDecorator = true` in its `CompositeContextConfiguration`. If a sub-pipeline node dead-letters an item without a sink, the run fails with `DeadLetterSinkNotConfiguredException` (NP0424).
+By default, the sub-pipeline uses its parent's dead-letter sink, unless you add one in its definition. To stop it from inheriting the sink, set `InheritDeadLetterDecorator = false` in its `CompositeContextConfiguration`. If a sub-pipeline node dead-letters an item without a sink, the run fails with `DeadLetterSinkNotConfiguredException` (NP0424).
 
 ### Strategies
 

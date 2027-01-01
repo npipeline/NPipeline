@@ -25,7 +25,8 @@ public sealed class DiHandlerFactory(IServiceProvider serviceProvider) : IErrorH
     ///     Creates an instance of the specified dead-letter sink type.
     /// </summary>
     /// <param name="sinkType">The type of the dead-letter sink to create.</param>
-    /// <returns>An instance of <see cref="IDeadLetterSink" />, or null if it cannot be created.</returns>
+    /// <returns>The registered sink, or a new one whose constructor arguments come from the container.</returns>
+    /// <exception cref="InvalidOperationException">The container cannot supply one of the constructor's arguments.</exception>
     public IDeadLetterSink? CreateDeadLetterSink(Type sinkType)
     {
         var instance = serviceProvider.GetService(sinkType);
@@ -36,14 +37,7 @@ public sealed class DiHandlerFactory(IServiceProvider serviceProvider) : IErrorH
             return dls;
         }
 
-        try
-        {
-            return ActivatorUtilities.CreateInstance(serviceProvider, sinkType) as IDeadLetterSink;
-        }
-        catch
-        {
-            return null;
-        }
+        return ActivatorUtilities.CreateInstance(serviceProvider, sinkType) as IDeadLetterSink;
     }
 
     /// <summary>

@@ -101,7 +101,7 @@ internal sealed class PipelineExecutionSetupStage(
 
         foreach (var node in graph.Nodes)
         {
-            if (node.Kind == NodeKind.Transform &&
+            if (typeof(ITransformNode).IsAssignableFrom(node.NodeType) &&
                 context.ExecutionConfiguration.GetResilienceOptions(node.Id).OnItemFailure == ItemFailureAction.DeadLetter)
                 throw new DeadLetterSinkNotConfiguredException(node.Id);
         }
@@ -117,7 +117,10 @@ internal sealed class PipelineExecutionSetupStage(
         context.ExecutionConfiguration.ResiliencePolicy = context.ApplyResiliencePolicyOverride(null, runtimeBinding.ResiliencePolicy);
 
         if (runtimeBinding.DeadLetterSink is not null)
+        {
             context.DeadLetterSink = runtimeBinding.DeadLetterSink;
+            context.BoundDeadLetterSink = runtimeBinding.DeadLetterSink;
+        }
     }
 
     /// <summary>

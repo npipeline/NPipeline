@@ -215,6 +215,13 @@ public sealed class CompositeExecutionObserver : IExecutionObserver
     /// </summary>
     private void LogObserverFailure(IExecutionObserver observer, string methodName, Exception ex)
     {
-        CompositeExecutionObserverLogMessages.ObserverFailure(_logger, observer.GetType().Name, methodName, ex);
+        try
+        {
+            CompositeExecutionObserverLogMessages.ObserverFailure(_logger, observer.GetType().Name, methodName, ex);
+        }
+        catch
+        {
+            // A failing logger has nowhere to report to.
+        }
     }
 }

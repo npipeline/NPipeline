@@ -157,6 +157,18 @@ var lookup = builder.AddInMemoryLookup<Product, int, string, EnrichedProduct>(
 builder.Connect(source, lookup);
 ```
 
+When the key is missing, the looked-up value is `null`. If the dictionary holds a value type, `null` isn't available, so
+the function also receives whether the key was found:
+
+```csharp
+var lookup = builder.AddInMemoryLookup<Product, int, decimal, PricedProduct>(
+    "price-lookup",
+    lookupData: prices,
+    keyExtractor: product => product.Id,
+    outputCreator: (product, found, price) =>
+        new PricedProduct(product, found ? price : null));
+```
+
 ### Custom Lookup Nodes
 
 For dynamic lookups (database, API), extend `LookupNode`. `LookupAsync` returns a `ValueTask`, so a lookup that
@@ -178,6 +190,9 @@ public class CustomerLookup : LookupNode<Order, int, Customer, EnrichedOrder>
 }
 ```
 
+To look up a value type, use its nullable form as `TValue`, such as `LookupNode<Order, int, decimal?, PricedOrder>`.
+Otherwise, a missing value looks the same as a stored default.
+
 ## Choosing the Right Pattern
 
 | Pattern | Use When |
@@ -187,6 +202,8 @@ public class CustomerLookup : LookupNode<Order, int, Customer, EnrichedOrder>
 | Time-Windowed Join | Two live streams, match by key within a time window, continuous processing |
 | In-Memory Lookup | One live stream + one static reference dataset |
 | Custom Lookup | One live stream + dynamic lookups (DB, API) per item |
+
+A join tells its two inputs apart by item type. A null item has no type, so a join ignores it, whatever the join type.
 
 A join reads both of its inputs concurrently, so an unbounded live input on one side does not starve the other. A consequence is that the order in which items from the two sides reach the join is not deterministic: pairing and output content are deterministic, but the order of join output across the two inputs is not.
 

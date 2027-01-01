@@ -30,6 +30,10 @@ public sealed class RetryClassifierTests
         new FormatException(),
         new HttpRequestException("not found", null, HttpStatusCode.NotFound),
         new RetryExhaustedException("node", 3, new TimeoutException()),
+        new FileNotFoundException(),
+        new DirectoryNotFoundException(),
+        new DriveNotFoundException(),
+        new PathTooLongException(),
     ];
 
     [Theory]
@@ -53,6 +57,16 @@ public sealed class RetryClassifierTests
             new TargetInvocationException(new AggregateException(new TimeoutException())));
 
         RetryClassifier.Default.IsTransient(wrapped, CancellationToken.None).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Default_JudgesABranchHandlerFailureByItsCause(bool transient)
+    {
+        var failure = new BranchHandlerException("branch", 0, transient ? new TimeoutException() : new FormatException());
+
+        RetryClassifier.Default.IsTransient(failure, CancellationToken.None).Should().Be(transient);
     }
 
     [Fact]

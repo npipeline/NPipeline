@@ -20,7 +20,9 @@ A policy owns the decision, and the runtime carries it out:
 - **The policy decides whether to retry.** The node's options reach the policy as advice, through `MaxRetries` and
   `CanRetry` on the failure. The runtime doesn't override the answer. The one exception is a safety ceiling: a policy
   that answers `Retry` or `RestartNode` more than 100 times for the same unit of work fails the node with an
-  `InvalidOperationException` that names the policy, rather than looping forever.
+  `InvalidOperationException` that names the policy, rather than looping forever. If you configure a higher
+  `MaxRetries` or `MaxRestarts`, that limit is the ceiling instead. For a restart, the unit of work is the item at the
+  node's checkpoint, so a stream that keeps making progress never reaches the ceiling.
 - **The layer's options decide how long to wait.** A retry waits for the layer's `RetryBackoff`, such as
   `ItemRetry.Backoff`. A policy has no say in the delay. For more information, see
   [Retry strategies](retry-strategies.md).

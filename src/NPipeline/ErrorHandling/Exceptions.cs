@@ -427,8 +427,8 @@ public sealed class MaxNodeRestartAttemptsExceededException : PipelineException
 /// <remarks>
 ///     <para>
 ///         This exception wraps errors that occur in user-provided branch handler delegates within a <c>BranchNode&lt;T&gt;</c>.
-///         Branch handlers are executed in parallel, and by default, exceptions are routed through the pipeline's
-///         error handling system rather than being silently swallowed.
+///         Branch handlers are executed in parallel, and by default a failure fails the item: the node's resilience
+///         policy is asked what to do with it through <c>DecideItemFailureAsync</c>.
 ///     </para>
 ///     <para>
 ///         The exception provides context about which branch handler failed and which item was being processed,
@@ -437,23 +437,17 @@ public sealed class MaxNodeRestartAttemptsExceededException : PipelineException
 /// </remarks>
 /// <example>
 ///     <code>
-/// // Handle branch handler exceptions in a pipeline error handler
-/// public class MyErrorHandler : IPipelineErrorHandler
+/// // Dead-letter an item whose optional handler failed; follow the node's options for the others.
+/// public class MyPolicy : ResiliencePolicyBase
 /// {
-///     public Task&lt;PipelineErrorDecision&gt; HandleNodeFailureAsync(
-///         string nodeId,
-///         Exception error,
-///         PipelineContext context,
+///     public override ValueTask&lt;ResilienceDecision&gt; DecideItemFailureAsync&lt;TIn&gt;(
+///         ItemFailure&lt;TIn&gt; failure,
 ///         CancellationToken cancellationToken)
 ///     {
-///         if (error is BranchHandlerException branchEx)
-///         {
-///             // Log the branch failure but continue the pipeline
-///             Console.WriteLine($"Branch {branchEx.BranchIndex} failed on node {nodeId}");
-///             return Task.FromResult(PipelineErrorDecision.ContinueWithoutNode);
-///         }
-///         
-///         return Task.FromResult(PipelineErrorDecision.FailPipeline);
+///         if (failure.Exception is BranchHandlerException { BranchIndex: 1 })
+///             return ValueTask.FromResult(ResilienceDecision.DeadLetter);
+///
+///         return base.DecideItemFailureAsync(failure, cancellationToken);
 ///     }
 /// }
 /// </code>
@@ -471,6 +465,7 @@ public sealed class BranchHandlerException : PipelineException
     {
         NodeId = nodeId;
         BranchIndex = branchIndex;
+        FailedBranchIndexes = [branchIndex];
         ErrorCode = "BRANCH_HANDLER_FAILED";
     }
 
@@ -486,6 +481,7 @@ public sealed class BranchHandlerException : PipelineException
     {
         NodeId = nodeId;
         BranchIndex = branchIndex;
+        FailedBranchIndexes = [branchIndex];
         FailedItem = failedItem;
         ErrorCode = "BRANCH_HANDLER_FAILED";
     }
@@ -499,6 +495,12 @@ public sealed class BranchHandlerException : PipelineException
     ///     Gets the zero-based index of the branch handler that failed.
     /// </summary>
     public int BranchIndex { get; }
+
+    /// <summary>
+    ///     Gets the zero-based index of every handler that failed for the item on this attempt, including
+    ///     <see cref="BranchIndex" />. An item retry runs these handlers and no others.
+    /// </summary>
+    public IReadOnlyList<int> FailedBranchIndexes { get; internal set; }
 
     /// <summary>
     ///     Gets the item that was being processed when the failure occurred, if available.

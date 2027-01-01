@@ -78,13 +78,21 @@ var branch = builder.AddBranch<Order>(new Func<Order, Task>[]
 
 ### Error Handling in Branches
 
-Configure how branch handler errors are handled:
+Every handler runs for every item, even when another handler fails. To choose what a failure does to the item, pass `errorHandlingMode`:
+
+```csharp
+var branch = builder.AddBranch<Order>(NotifyAsync, "notify-branch", BranchErrorHandlingMode.LogAndContinue);
+```
 
 | Mode | Behavior |
 |------|----------|
-| `RouteToErrorHandler` (default) | Errors go through the resilience policy |
-| `CollectAndThrow` | All errors collected and thrown as `AggregateException` |
-| `LogAndContinue` | Errors logged and swallowed |
+| `RouteToErrorHandler` (default) | The item fails with the `BranchHandlerException` of the first handler that failed. Failures of other handlers are logged. |
+| `CollectAndThrow` | The item fails with an `AggregateException` that holds every handler's `BranchHandlerException`. |
+| `LogAndContinue` | The failure is logged, and the item continues. |
+
+An item that fails is handled like any failed [transform](../error-handling/index.md) item. The branch node's `ItemRetry` and `OnItemFailure` options apply, and a custom policy is asked through `DecideItemFailureAsync`. The cause of the failure decides whether it's transient, so a handler's `TimeoutException` is retried by default. If several handlers fail in `CollectAndThrow` mode, the default classifier doesn't retry the item.
+
+An item retry runs only the handlers that failed. A node restart runs every handler again for the items in flight, so if you turn on `NodeRestart`, make handlers safe to repeat.
 
 ### Branch vs Tap
 

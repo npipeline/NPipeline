@@ -25,6 +25,8 @@ builder.WithValidationMode(GraphValidationMode.Warn);
 builder.WithValidationMode(GraphValidationMode.Off);
 ```
 
+When you run an invalid pipeline, the runner throws the `PipelineValidationException` without wrapping it. It derives from `PipelineException`, and its `Result` property lists the issues.
+
 ## Built-In Rules
 
 ### Core Rules (Always Run)
@@ -39,6 +41,7 @@ builder.WithValidationMode(GraphValidationMode.Off);
 | `JoinInputsRule` | No | Every join has both its left and right inputs connected |
 | `CycleDetectionRule` | No | Graph is a DAG (no cycles) |
 | `ResilienceOptionsRule` | No | Item retry, node restart and circuit breakers are set only on transforms; node restart uses a resumable strategy |
+| `RouteEdgesRule` | No | Every edge from a route node has a rule that can send items to it |
 
 ### Extended Rules (Opt-Out)
 

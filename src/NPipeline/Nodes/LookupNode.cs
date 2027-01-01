@@ -9,7 +9,10 @@ namespace NPipeline.Nodes;
 /// </summary>
 /// <typeparam name="TIn">The type of the input data.</typeparam>
 /// <typeparam name="TKey">The type of the key used for the lookup. Must not be nullable.</typeparam>
-/// <typeparam name="TValue">The type of the value returned by the lookup.</typeparam>
+/// <typeparam name="TValue">
+///     The type of the value returned by the lookup. A missing value is reported as null, so for a value type use its
+///     nullable form, such as <c>int?</c>; otherwise a missing value cannot be told from a stored default.
+/// </typeparam>
 /// <typeparam name="TOut">The type of the output data.</typeparam>
 public abstract class LookupNode<TIn, TKey, TValue, TOut> : TransformNode<TIn, TOut> where TKey : notnull
 {

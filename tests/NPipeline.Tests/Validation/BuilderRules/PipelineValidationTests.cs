@@ -510,6 +510,63 @@ public sealed class PipelineValidationTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APlainEdgeFromARouteNode_FailsTheBuild(bool routeHasRules)
+    {
+        var builder = new PipelineBuilder();
+        var source = builder.AddSource<int>(() => [1], "source");
+        var route = builder.AddRoute<int>("route");
+        _ = builder.Connect(source, route).Connect(route, builder.AddSink<int>(_ => { }, "audit"));
+
+        if (routeHasRules)
+            _ = builder.ConnectWhen(route, builder.AddSink<int>(_ => { }, "evens"), x => x % 2 == 0);
+
+        builder.TryBuild(out _, out var result).Should().BeFalse();
+
+        result.Errors.Should().ContainSingle().Which.Should()
+            .Contain(ErrorCodes.RouteEdgeHasNoRule).And.Contain("'route'").And.Contain("'audit'").And.Contain("ConnectWhen").And.NotContain("'evens'");
+    }
+
+    [Fact]
+    public void AnEdgeFromARouteOutputWithNoRule_FailsTheBuild()
+    {
+        var builder = new PipelineBuilder();
+        var source = builder.AddSource<int>(() => [1], "source");
+        var route = builder.AddRoute<int>(o => o.When("even", x => x % 2 == 0), "route");
+        _ = builder.Connect(source, route).Connect(route, builder.AddSink<int>(_ => { }, "evens"), "even");
+        _ = builder.Connect(route, builder.AddSink<int>(_ => { }, "typo"), "evn");
+
+        builder.TryBuild(out _, out var result).Should().BeFalse();
+        result.Errors.Should().ContainSingle().Which.Should().Contain(ErrorCodes.RouteEdgeHasNoRule).And.Contain("'evn'");
+    }
+
+    [Fact]
+    public void RouteEdgesWithARuleOrTheOtherwiseOutput_Build()
+    {
+        var builder = new PipelineBuilder();
+        var source = builder.AddSource<int>(() => [1], "source");
+        var route = builder.AddRoute<int>("route");
+        _ = builder.Connect(source, route).ConnectWhen(route, builder.AddSink<int>(_ => { }, "evens"), x => x % 2 == 0);
+        _ = builder.ConnectOtherwise(route, builder.AddSink<int>(_ => { }, "rest"));
+
+        builder.TryBuild(out _, out var result).Should().BeTrue();
+        result.Issues.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARunWhosePipelineIsInvalid_ThrowsTheValidationExceptionUnwrapped()
+    {
+        var act = () => BehaviorPipeline.RunAsync(b =>
+        {
+            _ = b.AddSource<int>(() => [1], "source");
+            _ = b.AddSink<int>(_ => { }, "orphan-sink");
+        });
+
+        (await act.Should().ThrowAsync<PipelineValidationException>()).Which.Result.IsValid.Should().BeFalse();
+    }
+
     private sealed record Left(int Id);
 
     private sealed record Right(int Id);

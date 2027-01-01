@@ -283,6 +283,9 @@ public static class ErrorCodes
     /// <summary>A keyed join sets one-to-one options while its cardinality is many-to-many.</summary>
     public const string JoinOptionsRequireOneToOne = "NP0427";
 
+    /// <summary>An edge leaves a route node, but no route rule can send an item to it.</summary>
+    public const string RouteEdgeHasNoRule = "NP0428";
+
     #endregion
 
     #region Resource Management Errors (NP05xx)

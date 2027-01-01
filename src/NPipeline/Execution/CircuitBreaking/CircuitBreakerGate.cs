@@ -114,11 +114,10 @@ internal static class CircuitBreakerGate
             return;
 
         var reason = transition.Reason!;
-        ILogger? logger = null;
 
         try
         {
-            logger = CreateLogger(context);
+            var logger = CreateLogger(context);
 
             switch (transition.To)
             {
@@ -138,23 +137,8 @@ internal static class CircuitBreakerGate
             // A failing logger has nowhere to report to.
         }
 
-        try
-        {
-            context.Observability.ExecutionObserver.OnCircuitStateChanged(new CircuitStateChangedEvent(
-                breaker.NodeId, transition.From, transition.To, reason, context.RunIdentity.PipelineId, context.RunIdentity.PipelineName));
-        }
-        catch (Exception ex)
-        {
-            try
-            {
-                if (logger is not null)
-                    CircuitBreakerLogMessages.StateChangeListenerFailed(logger, ex, breaker.NodeId, transition.From.ToString(), transition.To.ToString());
-            }
-            catch
-            {
-                // A failing logger has nowhere to report to.
-            }
-        }
+        context.Observability.GuardedObserver.OnCircuitStateChanged(new CircuitStateChangedEvent(
+            breaker.NodeId, transition.From, transition.To, reason, context.RunIdentity.PipelineId, context.RunIdentity.PipelineName));
     }
 
     private static ILogger CreateLogger(PipelineContext context) => context.Observability.LoggerFactory.CreateLogger(nameof(CircuitBreaker));

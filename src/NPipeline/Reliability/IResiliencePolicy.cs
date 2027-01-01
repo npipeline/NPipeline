@@ -15,7 +15,9 @@ namespace NPipeline.Reliability;
 ///     </para>
 ///     <para>
 ///         A policy that answers <see cref="ResilienceDecision.Retry" /> or <see cref="ResilienceDecision.RestartNode" />
-///         more than 100 times for one unit of work fails the node, rather than looping forever.
+///         more than 100 times for one unit of work fails the node, rather than looping forever. A higher
+///         <c>MaxRetries</c> or <c>MaxRestarts</c> raises that ceiling. For restarts, one unit of work is the item at
+///         the checkpoint: once the checkpoint moves on, the count starts again.
 ///     </para>
 /// </remarks>
 public interface IResiliencePolicy

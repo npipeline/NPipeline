@@ -92,6 +92,10 @@ NodeRestart = new NodeRestartOptions
 }
 ```
 
+The number of restarts over the life of the stream is then unlimited. An item that fails every time still ends the run:
+the checkpoint can't pass it, and the node fails after 100 restarts at the same checkpoint, or after `MaxRestarts` if that
+is higher.
+
 ## Cancellation
 
 Cancelling the pipeline throws `OperationCanceledException` from the node's stream. Cancellation never uses a restart

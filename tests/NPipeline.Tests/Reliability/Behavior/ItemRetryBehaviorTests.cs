@@ -213,6 +213,21 @@ public sealed class ItemRetryBehaviorTests
         transform.AttemptsFor(1).Should().Be(101);
     }
 
+    [Fact]
+    public async Task ConfiguredRetriesAboveAHundred_AreAllUsed()
+    {
+        var transform = new FlakyTransform(int.MaxValue);
+
+        var act = () => BehaviorPipeline.RunAsync(b =>
+        {
+            _ = Wire(b, StreamingSource<int>.Of([1]), transform, new CollectingSink<int>());
+            _ = b.WithResilience(o => o with { ItemRetry = new ItemRetryOptions { MaxRetries = 150, Backoff = RetryBackoff.None } });
+        });
+
+        FindInChain<RetryExhaustedException>((await act.Should().ThrowAsync<Exception>()).Which).Should().NotBeNull();
+        transform.AttemptsFor(1).Should().Be(151);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

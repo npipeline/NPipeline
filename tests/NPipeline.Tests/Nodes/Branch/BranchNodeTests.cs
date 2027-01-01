@@ -70,36 +70,6 @@ public sealed class BranchNodeTests
         public string Name { get; set; } = string.Empty;
     }
 
-    private sealed class ContinueResiliencePolicy(Action onCalled) : IResiliencePolicy
-    {
-        public ValueTask<ResilienceDecision> DecideNodeFailureAsync(NodeFailure failure, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(ResilienceDecision.Fail);
-
-        public ValueTask<ResilienceDecision> DecideRestartAsync(StreamFailure failure, CancellationToken cancellationToken)
-        {
-            onCalled();
-            return ValueTask.FromResult(ResilienceDecision.ContinueWithoutNode);
-        }
-
-        public ValueTask<ResilienceDecision> DecideItemFailureAsync<TIn>(ItemFailure<TIn> failure, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(ResilienceDecision.Fail);
-    }
-
-    private sealed class FailResiliencePolicy(Action onCalled) : IResiliencePolicy
-    {
-        public ValueTask<ResilienceDecision> DecideNodeFailureAsync(NodeFailure failure, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(ResilienceDecision.Fail);
-
-        public ValueTask<ResilienceDecision> DecideRestartAsync(StreamFailure failure, CancellationToken cancellationToken)
-        {
-            onCalled();
-            return ValueTask.FromResult(ResilienceDecision.Fail);
-        }
-
-        public ValueTask<ResilienceDecision> DecideItemFailureAsync<TIn>(ItemFailure<TIn> failure, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(ResilienceDecision.Fail);
-    }
-
     #endregion
 
     #region Basic Functionality Tests
@@ -381,58 +351,6 @@ public sealed class BranchNodeTests
     }
 
     [Fact]
-    public async Task BranchNode_ExceptionInHandler_WithErrorHandlerContinue_DoesNotThrow()
-    {
-        // Arrange
-        BranchNode<int> node = new();
-        var errorHandlerCalled = false;
-
-        node.AddOutput(async x =>
-        {
-            await Task.Yield();
-            throw new InvalidOperationException("Handler failed");
-        });
-
-        var config = new PipelineContextConfiguration(
-            ResiliencePolicy: new ContinueResiliencePolicy(() => errorHandlerCalled = true));
-
-        var ctx = new PipelineContext(config);
-
-        // Act
-        var result = await node.TransformAsync(42, ctx, CancellationToken.None);
-
-        // Assert
-        _ = result.Should().Be(42);
-        _ = errorHandlerCalled.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task BranchNode_ExceptionInHandler_WithErrorHandlerFail_ThrowsBranchHandlerException()
-    {
-        // Arrange
-        BranchNode<int> node = new();
-        var errorHandlerCalled = false;
-
-        node.AddOutput(async x =>
-        {
-            await Task.Yield();
-            throw new InvalidOperationException("Handler failed");
-        });
-
-        var config = new PipelineContextConfiguration(
-            ResiliencePolicy: new FailResiliencePolicy(() => errorHandlerCalled = true));
-
-        var ctx = new PipelineContext(config);
-
-        // Act & Assert
-        var ex = await Assert.ThrowsAsync<BranchHandlerException>(async () =>
-            await node.TransformAsync(42, ctx, CancellationToken.None));
-
-        _ = errorHandlerCalled.Should().BeTrue();
-        _ = ex.BranchIndex.Should().Be(0);
-    }
-
-    [Fact]
     public async Task BranchNode_ExceptionInHandler_WithCollectAndThrowMode_ThrowsAggregateException()
     {
         // Arrange
@@ -473,21 +391,29 @@ public sealed class BranchNodeTests
     }
 
     [Fact]
-    public async Task BranchNode_ForeignCancellation_WithRouteToErrorHandlerMode_IsRouted()
+    public async Task BranchNode_ForeignCancellation_WithRouteToErrorHandlerMode_FailsTheItem()
     {
-        var errorHandlerCalled = false;
         BranchNode<int> node = new();
         node.AddOutput(_ => throw new TaskCanceledException("http timeout"));
 
-        var config = new PipelineContextConfiguration(
-            ResiliencePolicy: new ContinueResiliencePolicy(() => errorHandlerCalled = true));
+        var act = async () => await node.TransformAsync(5, PipelineContext.CreateDefault(), CancellationToken.None);
 
-        var ctx = new PipelineContext(config);
+        _ = (await act.Should().ThrowAsync<BranchHandlerException>()).Which.InnerException.Should().BeOfType<TaskCanceledException>();
+    }
 
-        var result = await node.TransformAsync(5, ctx, CancellationToken.None);
+    [Fact]
+    public async Task BranchNode_SeveralHandlersFail_ThrowsTheFirstAndListsThemAll()
+    {
+        BranchNode<int> node = new();
+        node.AddOutput(_ => throw new InvalidOperationException("first"));
+        node.AddOutput(_ => Task.CompletedTask);
+        node.AddOutput(_ => throw new ArgumentException("third"));
 
-        _ = result.Should().Be(5);
-        _ = errorHandlerCalled.Should().BeTrue();
+        var act = async () => await node.TransformAsync(5, PipelineContext.CreateDefault(), CancellationToken.None);
+
+        var thrown = (await act.Should().ThrowAsync<BranchHandlerException>()).Which;
+        _ = thrown.BranchIndex.Should().Be(0);
+        _ = thrown.FailedBranchIndexes.Should().Equal(0, 2);
     }
 
     [Fact]

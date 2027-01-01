@@ -270,7 +270,7 @@ public sealed class LambdaSinkNode<TIn> : SinkNode<TIn>
     /// <returns>A task representing the asynchronous sink operation.</returns>
     public override async Task ConsumeAsync(IDataStream<TIn> input, PipelineContext context, CancellationToken cancellationToken)
     {
-        await foreach (var item in input.WithCancellation(cancellationToken))
+        await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             await _consume(item, cancellationToken).ConfigureAwait(false);
         }

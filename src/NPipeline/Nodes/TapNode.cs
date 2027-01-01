@@ -85,8 +85,15 @@ public sealed class TapNode<T>(ISinkNode<T> sink) : IStreamTransformNode<T, T>, 
 
         try
         {
-            sinkTask = _sink.ConsumeAsync(
-                new DataStream<T>(channel.Reader.ReadAllAsync(sinkCts.Token), "TapStream"), context, sinkCts.Token);
+            // The sink has no node of its own, so what it dead-letters is attributed to the tap. Without this it would
+            // be attributed to whichever downstream node happens to be reading.
+            var nodeId = context.NodeEnvironment.TryGetNodeId(this, out var tapId) ? tapId : _sink.GetType().Name;
+
+            using (NodeScope.Enter(nodeId))
+            {
+                sinkTask = _sink.ConsumeAsync(
+                    new DataStream<T>(channel.Reader.ReadAllAsync(sinkCts.Token), "TapStream"), context, sinkCts.Token);
+            }
         }
         catch
         {

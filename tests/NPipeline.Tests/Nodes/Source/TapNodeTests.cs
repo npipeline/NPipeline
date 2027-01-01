@@ -56,6 +56,22 @@ public sealed class TapNodeTests
     }
 
     [Fact]
+    public async Task TransformAsync_WhatTheTappedSinkDeadLetters_IsAttributedToTheTap()
+    {
+        var deadLetters = new CollectingDeadLetterSink();
+
+        await BehaviorPipeline.RunAsync(b =>
+        {
+            var source = b.AddSource<int>(() => [1], "source");
+            var tap = b.AddTap<int>(new DeadLettersEverything(), "tap");
+            _ = b.Connect(source, tap).Connect(tap, b.AddSink<int>(_ => { }, "terminal"));
+            _ = b.AddDeadLetterSink(deadLetters);
+        });
+
+        deadLetters.Envelopes.Should().ContainSingle().Which.Attribution.DecisionNodeId.Should().Be("tap");
+    }
+
+    [Fact]
     public async Task TransformAsync_WithinPipeline_SinkExceptionPropagates()
     {
         // Arrange
@@ -363,6 +379,19 @@ public sealed class TapNodeTests
                     await Task.Delay(100, CancellationToken.None);
                     throw new InvalidOperationException("sink failed after reading");
                 }
+            }
+        }
+    }
+
+    private sealed class DeadLettersEverything : SinkNode<int>
+    {
+        public override async Task ConsumeAsync(IDataStream<int> input, PipelineContext context, CancellationToken cancellationToken)
+        {
+            var channel = OpenDeadLetterChannel(context);
+
+            await foreach (var item in input.WithCancellation(cancellationToken))
+            {
+                await channel.SendAsync(item, new FormatException("bad row"), cancellationToken);
             }
         }
     }

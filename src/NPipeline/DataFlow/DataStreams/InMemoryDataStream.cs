@@ -95,7 +95,7 @@ public sealed class InMemoryDataStream<T>(IReadOnlyList<T> items, string streamN
     private static async IAsyncEnumerable<object> CastToObject<TSource>(IAsyncEnumerable<TSource> source,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        await foreach (var item in source.WithCancellation(cancellationToken))
+        await foreach (var item in source.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             yield return item!;
         }

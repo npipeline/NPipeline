@@ -39,6 +39,9 @@ internal sealed class PerItemRetryExecutor : IPerItemRetryExecutor
         // attempt is the 1-based number of the attempt being made; retries so far is attempt - 1.
         var attempt = 1;
 
+        // The failure of the last attempt that reached the node; an attempt the breaker refused never did.
+        Exception? previousFailure = null;
+
         while (true)
         {
             // The breaker admits each attempt (L1). A refused attempt is reported to the policy like a failed one,
@@ -54,7 +57,9 @@ internal sealed class PerItemRetryExecutor : IPerItemRetryExecutor
                     admitted = true;
                 }
 
-                var output = await node.TransformAsync(item, context, cancellationToken).ConfigureAwait(false);
+                var output = previousFailure is not null && node is IPartialRetryTransform<TIn, TOut> partial
+                    ? await partial.RetryAsync(item, previousFailure, context, cancellationToken).ConfigureAwait(false)
+                    : await node.TransformAsync(item, context, cancellationToken).ConfigureAwait(false);
 
                 if (admitted)
                 {
@@ -101,6 +106,9 @@ internal sealed class PerItemRetryExecutor : IPerItemRetryExecutor
                     admitted = false;
                     CircuitBreakerGate.RecordFailure(circuitBreaker!, permit, isTransient, context);
                 }
+
+                if (!refusedByBreaker)
+                    previousFailure = ex;
 
                 itemActivity?.RecordException(ex);
                 PerItemRetryExecutorLogMessages.AttemptFailed(CreateLogger(context), ex, nodeId, attempt);
@@ -158,9 +166,11 @@ internal sealed class PerItemRetryExecutor : IPerItemRetryExecutor
                         return ItemExecutionResult<TOut>.DeadLettered(retries);
 
                     case ResilienceDecision.Retry:
-                        if (attempt > ResilienceRuntime.MaxPolicyRepeats)
+                        var ceiling = ResilienceRuntime.RepeatCeiling(options.ItemRetry.MaxRetries);
+
+                        if (attempt > ceiling)
                         {
-                            var runaway = ResilienceRuntime.RepeatCeilingExceeded(policy, nodeId, decision, ex);
+                            var runaway = ResilienceRuntime.RepeatCeilingExceeded(policy, nodeId, decision, ceiling, ex);
                             RecordErrorSample(context, nodeId, item, runaway, retries, hasLineageIndex, lineageInputIndex, in lineageOutcomeWriter);
 
                             RecordLineageOutcome(hasLineageIndex, lineageInputIndex, in lineageOutcomeWriter, context, nodeId, LineageOutcomeReason.Error,
