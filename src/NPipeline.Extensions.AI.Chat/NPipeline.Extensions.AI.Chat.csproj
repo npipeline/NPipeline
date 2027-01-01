@@ -30,6 +30,8 @@
         <ProjectReference Include="..\NPipeline\NPipeline.csproj"/>
         <ProjectReference Include="..\NPipeline.Extensions.AI\NPipeline.Extensions.AI.csproj"/>
         <PackageReference Include="Microsoft.Extensions.AI.Abstractions"/>
+        <!-- Override transitive System.Text.Json from Microsoft.Extensions.AI.Abstractions to address security vulnerability -->
+        <PackageReference Include="System.Text.Json"/>
     </ItemGroup>
 
     <ItemGroup>

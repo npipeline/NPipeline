@@ -9,6 +9,8 @@
     <ItemGroup>
         <PackageReference Include="Azure.Storage.Blobs"/>
         <PackageReference Include="Azure.Identity"/>
+        <!-- Override transitive System.Text.Json from Azure.Core to address security vulnerability -->
+        <PackageReference Include="System.Text.Json"/>
     </ItemGroup>
 
     <ItemGroup>

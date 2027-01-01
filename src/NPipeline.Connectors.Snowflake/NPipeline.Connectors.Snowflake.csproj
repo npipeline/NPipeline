@@ -35,6 +35,9 @@
     <ItemGroup>
         <PackageReference Include="Snowflake.Data"/>
         <PackageReference Include="NResilience"/>
+        <!-- Override transitive Microsoft.Bcl.Cryptography and System.Text.Json from Snowflake.Data to address security vulnerabilities -->
+        <PackageReference Include="Microsoft.Bcl.Cryptography"/>
+        <PackageReference Include="System.Text.Json"/>
     </ItemGroup>
 
     <ItemGroup>

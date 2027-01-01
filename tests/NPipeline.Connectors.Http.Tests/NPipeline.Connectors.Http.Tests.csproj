@@ -22,6 +22,8 @@
         <PackageReference Include="AwesomeAssertions"/>
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing"/>
         <PackageReference Include="WireMock.Net"/>
+        <!-- Override transitive Microsoft.AspNetCore.WebUtilities from WireMock.Net to address security vulnerability -->
+        <PackageReference Include="Microsoft.AspNetCore.WebUtilities"/>
     </ItemGroup>
 
     <ItemGroup>
