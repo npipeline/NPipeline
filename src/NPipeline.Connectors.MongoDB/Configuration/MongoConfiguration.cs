@@ -2,6 +2,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using NPipeline.Connectors.Checkpointing;
 using NPipeline.Connectors.Configuration;
+using NPipeline.Connectors.MongoDB.Checkpointing;
 using NPipeline.Connectors.MongoDB.Reliability;
 using NResilience;
 
@@ -98,32 +99,59 @@ public class MongoConfiguration
     /// <summary>
     ///     Validates checkpoint-related settings.
     /// </summary>
-    internal void ValidateCheckpointSettings()
+    internal void ValidateCheckpointSettings() => ValidateCheckpointSettings(CheckpointStrategy, CheckpointStorage);
+
+    /// <summary>
+    ///     Validates checkpoint-related settings against the strategy and storage in use, which a derived source can override.
+    /// </summary>
+    internal void ValidateCheckpointSettings(CheckpointStrategy strategy, ICheckpointStorage? storage)
     {
-        if (CheckpointStrategy != CheckpointStrategy.None &&
-            CheckpointStrategy != CheckpointStrategy.InMemory &&
-            CheckpointStorage == null &&
-            string.IsNullOrWhiteSpace(CheckpointFilePath))
+        switch (strategy)
         {
-            throw new ArgumentException(
-                $"CheckpointStorage or CheckpointFilePath must be provided when CheckpointStrategy is {CheckpointStrategy}.",
-                nameof(CheckpointStorage));
+            case CheckpointStrategy.None:
+                return;
+            case CheckpointStrategy.Offset when string.IsNullOrWhiteSpace(CheckpointOffsetField):
+                throw new ArgumentException(
+                    "CheckpointOffsetField must be provided when using Offset checkpoint strategy.");
+            case CheckpointStrategy.KeyBased when CheckpointKeyFields is null or { Length: 0 } || CheckpointKeyFields.Any(string.IsNullOrWhiteSpace):
+                throw new ArgumentException(
+                    "CheckpointKeyFields must be provided, without blank names, when using KeyBased checkpoint strategy.");
+            case CheckpointStrategy.InMemory or CheckpointStrategy.Offset or CheckpointStrategy.KeyBased:
+                break;
+            case CheckpointStrategy.CDC:
+                throw new NotSupportedException(
+                    "MongoDB sources don't support CheckpointStrategy.CDC. To read changes, use MongoChangeStreamSourceNode.");
+            default:
+                throw new NotSupportedException(
+                    $"MongoDB sources support CheckpointStrategy None, InMemory, Offset and KeyBased, not {strategy}.");
         }
 
-        if (CheckpointStrategy == CheckpointStrategy.Offset &&
-            string.IsNullOrWhiteSpace(CheckpointOffsetField))
+        var usesCollection = strategy != CheckpointStrategy.InMemory && storage is null && string.IsNullOrWhiteSpace(CheckpointFilePath);
+
+        if (usesCollection && (string.IsNullOrWhiteSpace(CheckpointCollectionName) || CheckpointCollectionName == CollectionName))
         {
             throw new ArgumentException(
-                "CheckpointOffsetField must be provided when using Offset checkpoint strategy.",
-                nameof(CheckpointOffsetField));
+                "CheckpointCollectionName must name a collection other than the one being read.");
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a source can honour the delivery semantic. Sinks share this configuration but don't use it, so
+    ///     <see cref="Validate" /> leaves it out.
+    /// </summary>
+    internal static void ValidateDeliverySemantic(DeliverySemantic semantic, CheckpointStrategy strategy)
+    {
+        if (semantic == DeliverySemantic.ExactlyOnce)
+        {
+            throw new NotSupportedException(
+                "MongoDB sources don't support DeliverySemantic.ExactlyOnce, because the checkpoint and the sink's writes aren't " +
+                "saved together. Use AtLeastOnce with a sink that can repeat a write safely, such as an upsert.");
         }
 
-        if (CheckpointStrategy == CheckpointStrategy.KeyBased &&
-            (CheckpointKeyFields == null || CheckpointKeyFields.Length == 0))
+        if (semantic == DeliverySemantic.AtMostOnce && strategy == CheckpointStrategy.None)
         {
             throw new ArgumentException(
-                "CheckpointKeyFields must be provided when using KeyBased checkpoint strategy.",
-                nameof(CheckpointKeyFields));
+                "DeliverySemantic.AtMostOnce needs a CheckpointStrategy. Without one, every run reads every document again.");
         }
     }
 
@@ -270,45 +298,67 @@ public class MongoConfiguration
     #region Checkpoint Properties
 
     /// <summary>
-    ///     Gets or sets the delivery semantic for retry behavior.
+    ///     Gets or sets which documents a source reads again after a run that didn't finish. Used only with a
+    ///     <see cref="CheckpointStrategy" />, and only by <see cref="Nodes.MongoSourceNode{T}" />.
     ///     Default is AtLeastOnce.
     /// </summary>
+    /// <remarks>
+    ///     <see cref="Connectors.Configuration.DeliverySemantic.AtLeastOnce" /> saves a checkpoint after documents are handed on,
+    ///     so the next run can repeat some. <see cref="Connectors.Configuration.DeliverySemantic.AtMostOnce" /> saves it before,
+    ///     so the next run can miss some but never repeats one.
+    ///     Neither waits for a sink: documents that a sink held but hadn't written when the pipeline failed can be missed.
+    ///     <see cref="Connectors.Configuration.DeliverySemantic.ExactlyOnce" /> isn't supported.
+    /// </remarks>
     public DeliverySemantic DeliverySemantic { get; set; } = DeliverySemantic.AtLeastOnce;
 
     /// <summary>
-    ///     Gets or sets the checkpoint strategy.
-    ///     Default is None.
+    ///     Gets or sets how a source records what it has read, so that the next read starts after it.
+    ///     Default is None: every run reads every document.
     /// </summary>
+    /// <remarks>
+    ///     <see cref="Connectors.Configuration.CheckpointStrategy.Offset" /> uses <see cref="CheckpointOffsetField" />, and
+    ///     <see cref="Connectors.Configuration.CheckpointStrategy.KeyBased" /> uses <see cref="CheckpointKeyFields" />.
+    ///     <see cref="Connectors.Configuration.CheckpointStrategy.InMemory" /> uses whichever of them is set, or else
+    ///     <c>_id</c>, and keeps the checkpoint in the source node. Cursor and CDC aren't supported.
+    ///     With a checkpoint, the source reads documents in ascending order of those fields, then of <c>_id</c>.
+    /// </remarks>
     public CheckpointStrategy CheckpointStrategy { get; set; } = CheckpointStrategy.None;
 
     /// <summary>
-    ///     Gets or sets the checkpoint storage backend.
-    ///     Required when CheckpointStrategy is not None or InMemory.
+    ///     Gets or sets where checkpoints are kept. When null, they're kept in <see cref="CheckpointFilePath" /> if it's set,
+    ///     or else in <see cref="CheckpointCollectionName" />. The InMemory strategy uses neither.
     /// </summary>
     public ICheckpointStorage? CheckpointStorage { get; set; }
 
     /// <summary>
-    ///     Gets or sets the checkpoint interval configuration.
+    ///     Gets or sets how often a checkpoint is saved while reading. It's always saved when the read completes.
     /// </summary>
+    /// <remarks>
+    ///     With <see cref="Connectors.Configuration.DeliverySemantic.AtMostOnce" />, the row count is how many documents each save
+    ///     covers, up to one cursor batch, and the time interval isn't used.
+    /// </remarks>
     public CheckpointIntervalConfiguration CheckpointInterval { get; set; } = new();
 
     /// <summary>
-    ///     Gets or sets the file path for file-based checkpoint storage.
+    ///     Gets or sets the directory that holds checkpoint files when <see cref="CheckpointStorage" /> is null.
     /// </summary>
     public string? CheckpointFilePath { get; set; }
 
     /// <summary>
-    ///     Gets or sets the collection name for database checkpoint storage.
+    ///     Gets or sets the collection, in the database being read, that holds checkpoints when neither
+    ///     <see cref="CheckpointStorage" /> nor <see cref="CheckpointFilePath" /> is set.
+    ///     Default is <c>pipeline_checkpoints</c>.
     /// </summary>
-    public string CheckpointCollectionName { get; set; } = "pipeline_checkpoints";
+    public string CheckpointCollectionName { get; set; } = MongoCheckpointStorage.DefaultCollectionName;
 
     /// <summary>
-    ///     Gets or sets the field name for offset-based checkpointing.
+    ///     Gets or sets the field that the Offset strategy orders and resumes by. Its value must grow: a document that arrives
+    ///     later with a lower value isn't read. A dotted path names a nested field.
     /// </summary>
     public string? CheckpointOffsetField { get; set; }
 
     /// <summary>
-    ///     Gets or sets the key fields for key-based checkpointing.
+    ///     Gets or sets the fields that the KeyBased strategy orders and resumes by, most significant first.
     /// </summary>
     public string[]? CheckpointKeyFields { get; set; }
 

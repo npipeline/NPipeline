@@ -4,6 +4,7 @@ using MongoDB.Driver;
 using NPipeline.Connectors.Checkpointing;
 using NPipeline.Connectors.Configuration;
 using NPipeline.Connectors.Database;
+using NPipeline.Connectors.MongoDB.Checkpointing;
 using NPipeline.Connectors.MongoDB.Configuration;
 using NPipeline.Connectors.MongoDB.Connection;
 using NPipeline.Connectors.MongoDB.Exceptions;
@@ -33,6 +34,7 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
     private readonly IDatabaseConnectionProvider? _connectionProvider;
     private readonly StorageUri? _storageUri;
     private IAsyncCursor<BsonDocument>? _cursor;
+    private InMemoryCheckpointStorage? _inMemoryCheckpoints;
 
     private IMongoClient? _ownedClient;
 
@@ -59,6 +61,8 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
         _sort = sort;
         _projection = projection;
         _customMapper = customMapper;
+
+        ValidateSourceSettings();
     }
 
     /// <summary>
@@ -84,6 +88,8 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
         _sort = sort;
         _projection = projection;
         _customMapper = customMapper;
+
+        ValidateSourceSettings();
     }
 
     /// <summary>
@@ -115,6 +121,7 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
 
         ApplyStorageUriDefaults(_storageUri, _configuration);
         _configuration.Validate();
+        ValidateSourceSettings();
     }
 
     /// <summary>
@@ -133,12 +140,16 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
     protected virtual CheckpointStrategy CheckpointStrategy => _configuration.CheckpointStrategy;
 
     /// <summary>
-    ///     Gets a unique identifier for this source node instance for checkpoint tracking.
+    ///     Gets the identifier that a checkpoint is stored under, next to the node's id in the pipeline.
     /// </summary>
-    protected virtual string CheckpointId => $"{GetType().FullName}_{_configuration.CollectionName}";
+    /// <remarks>
+    ///     <see cref="Type.FullName" /> would include the version of the assembly that declares <typeparamref name="T" />, so
+    ///     every new version of an application would start reading from the beginning.
+    /// </remarks>
+    protected virtual string CheckpointId => $"{GetType()}_{_configuration.DatabaseName}.{_configuration.CollectionName}";
 
     /// <summary>
-    ///     Gets the pipeline identifier for checkpoint namespacing.
+    ///     Gets the identifier that a checkpoint is stored under when the node runs outside a pipeline, so has no id.
     /// </summary>
     protected virtual string PipelineId => "default";
 
@@ -175,8 +186,18 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
     /// <returns>A streaming data pipe backed by the MongoDB cursor.</returns>
     public override IDataStream<T> OpenStream(PipelineContext context, CancellationToken cancellationToken)
     {
-        var stream = StreamDataAsync(cancellationToken);
+        // The virtual members can differ from the configuration that the constructor validated.
+        _configuration.ValidateCheckpointSettings(CheckpointStrategy, CheckpointStorage);
+        MongoConfiguration.ValidateDeliverySemantic(DeliverySemantic, CheckpointStrategy);
+
+        var stream = StreamDataAsync(context, cancellationToken);
         return new DataStream<T>(stream, $"{GetType().Name}");
+    }
+
+    private void ValidateSourceSettings()
+    {
+        _configuration.ValidateCheckpointSettings();
+        MongoConfiguration.ValidateDeliverySemantic(_configuration.DeliverySemantic, _configuration.CheckpointStrategy);
     }
 
     private IMongoClient GetClient()
@@ -242,7 +263,43 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
             : null;
     }
 
-    private async IAsyncEnumerable<T> StreamDataAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    private MongoReadPosition CreateReadPosition()
+    {
+        string[] fields = CheckpointStrategy switch
+        {
+            CheckpointStrategy.Offset => [_configuration.CheckpointOffsetField!],
+            CheckpointStrategy.KeyBased => _configuration.CheckpointKeyFields!,
+            _ when _configuration.CheckpointKeyFields is { Length: > 0 } keys => keys,
+            _ when !string.IsNullOrWhiteSpace(_configuration.CheckpointOffsetField) => [_configuration.CheckpointOffsetField],
+            _ => [],
+        };
+
+        return new MongoReadPosition(fields, _configuration.CollectionName, _projection is not null);
+    }
+
+    private ICheckpointStorage ResolveCheckpointStorage(IMongoDatabase database)
+    {
+        if (CheckpointStorage is { } storage)
+            return storage;
+
+        if (CheckpointStrategy == CheckpointStrategy.InMemory)
+            return _inMemoryCheckpoints ??= new InMemoryCheckpointStorage();
+
+        return string.IsNullOrWhiteSpace(_configuration.CheckpointFilePath)
+            ? new MongoCheckpointStorage(database, _configuration.CheckpointCollectionName)
+            : new FileCheckpointStorage(_configuration.CheckpointFilePath);
+    }
+
+    private MongoSourceCheckpoint CreateCheckpoint(PipelineContext context, IMongoDatabase database, MongoReadPosition position)
+    {
+        // Checkpoints belong to a position in the graph, so the node's id is the key when it has one.
+        var pipelineId = context.NodeEnvironment.TryGetNodeId(this, out var nodeId) ? nodeId : PipelineId;
+        var manager = new CheckpointManager(ResolveCheckpointStorage(database), pipelineId, CheckpointId, CheckpointStrategy, CheckpointInterval);
+
+        return new MongoSourceCheckpoint(manager, position, DeliverySemantic, CheckpointInterval.RowCountInterval);
+    }
+
+    private async IAsyncEnumerable<T> StreamDataAsync(PipelineContext context, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var client = GetClient();
         var database = client.GetDatabase(_configuration.DatabaseName);
@@ -250,6 +307,8 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
 
         if (_configuration.ReadPreference.HasValue)
             collection = collection.WithReadPreference(MongoConnectionFactory.ToReadPreference(_configuration.ReadPreference.Value));
+
+        var filter = _filter ?? Builders<BsonDocument>.Filter.Empty;
 
         var options = new FindOptions<BsonDocument>
         {
@@ -263,30 +322,57 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
         if (_sort != null)
             options.Sort = _sort;
 
-        _cursor = await collection.FindAsync(_filter ?? Builders<BsonDocument>.Filter.Empty, options, cancellationToken).ConfigureAwait(false);
+        MongoSourceCheckpoint? checkpoint = null;
+
+        if (CheckpointStrategy != CheckpointStrategy.None)
+        {
+            var position = CreateReadPosition();
+
+            if (_sort != null)
+                position.EnsureCompatible(_sort.Render(new RenderArgs<BsonDocument>(collection.DocumentSerializer, collection.Settings.SerializerRegistry)));
+
+            checkpoint = CreateCheckpoint(context, database, position);
+            filter = await checkpoint.ResumeAsync(filter, cancellationToken).ConfigureAwait(false);
+            options.Sort = position.Sort;
+        }
+
+        using var cursor = _cursor = await collection.FindAsync(filter, options, cancellationToken).ConfigureAwait(false);
 
         var mapper = _customMapper ?? MongoMapperBuilder.GetOrCreateMapper<T>();
 
-        await foreach (var document in _cursor.ToAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
+        while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
         {
-            var row = new MongoRow(document);
-            T? item = null;
+            var batch = cursor.Current as IReadOnlyList<BsonDocument> ?? [.. cursor.Current];
 
-            try
+            for (var index = 0; index < batch.Count; index++)
             {
-                item = mapper(row);
-            }
-            catch (Exception ex) when (ex is not MongoMappingException)
-            {
-                if (_configuration.ThrowOnMappingError)
-                    throw new MongoMappingException($"Failed to map document to {typeof(T).Name}", null, document, ex);
+                var position = checkpoint is null ? null : await checkpoint.BeforeAsync(batch, index, cancellationToken).ConfigureAwait(false);
 
-                if (_configuration.DocumentErrorHandler?.Invoke(ex, document) != true)
-                    continue;
-            }
+                if (Map(batch[index], mapper) is { } item)
+                    yield return item;
 
-            if (item != null)
-                yield return item;
+                if (checkpoint is not null)
+                    await checkpoint.AfterAsync(position, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        if (checkpoint is not null)
+            await checkpoint.CompleteAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private T? Map(BsonDocument document, Func<MongoRow, T> mapper)
+    {
+        try
+        {
+            return mapper(new MongoRow(document));
+        }
+        catch (Exception ex) when (ex is not MongoMappingException)
+        {
+            if (_configuration.ThrowOnMappingError)
+                throw new MongoMappingException($"Failed to map document to {typeof(T).Name}", null, document, ex);
+
+            _ = _configuration.DocumentErrorHandler?.Invoke(ex, document);
+            return null;
         }
     }
 }

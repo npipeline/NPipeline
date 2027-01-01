@@ -153,6 +153,7 @@ If you leave out `mapper`, the node maps the changed document itself to your typ
 - **Read Preferences** - Configurable read preferences for replica set routing
 - **Connection Pooling** - Built-in connection pooling through MongoDB.Driver
 - **Streaming** - Memory-efficient streaming for large result sets
+- **Checkpoints** - Start a run where the previous one stopped
 
 ## Configuration Options
 
@@ -176,6 +177,14 @@ The `MongoConfiguration` class provides configuration options:
 | `OnDuplicate`           | `OnDuplicateAction`   | Fail       | Action on duplicate key. See [OnDuplicateAction](#onduplicateaction) |
 | `UpsertKeyFields`       | `string[]`            | `["_id"]`  | Top-level document fields that identify the document to replace, for upserts and for `OnDuplicate = Overwrite` |
 | `Resilience`            | `Resilience`          | `MongoConnectorResilience.Default` | How the sink retries a batch. See [Resilience](#resilience) |
+| `CheckpointStrategy`    | `CheckpointStrategy`  | None       | How the source resumes: `None`, `Offset`, `KeyBased`, or `InMemory`. See [Checkpoints](#checkpoints) |
+| `CheckpointOffsetField` | `string?`             | null       | Field that the `Offset` strategy orders and resumes by |
+| `CheckpointKeyFields`   | `string[]?`           | null       | Fields that the `KeyBased` strategy orders and resumes by |
+| `CheckpointStorage`     | `ICheckpointStorage?` | null       | Where the source keeps checkpoints              |
+| `CheckpointFilePath`    | `string?`             | null       | Directory for checkpoint files, if `CheckpointStorage` isn't set |
+| `CheckpointCollectionName` | `string`           | `"pipeline_checkpoints"` | Collection for checkpoints, if neither `CheckpointStorage` nor `CheckpointFilePath` is set |
+| `CheckpointInterval`    | `CheckpointIntervalConfiguration` | 100 documents or 10 seconds | How often the source saves a checkpoint |
+| `DeliverySemantic`      | `DeliverySemantic`    | AtLeastOnce | `AtLeastOnce` or `AtMostOnce`. Applies only with a checkpoint strategy |
 
 ### Client settings
 
@@ -296,6 +305,38 @@ var source = new MongoSourceNode<CustomerDto>(
     }
 );
 ```
+
+### Checkpoints
+
+By default, every run reads every document. To make a run start where the previous one stopped, set a `CheckpointStrategy`:
+
+```csharp
+using NPipeline.Connectors.Configuration;
+
+var configuration = new MongoConfiguration
+{
+    DatabaseName = "mydb",
+    CollectionName = "customers",
+    CheckpointStrategy = CheckpointStrategy.Offset,
+    CheckpointOffsetField = "updated_at"
+};
+
+var source = new MongoSourceNode<Customer>(connectionString, configuration);
+```
+
+- Use fields whose value only grows, and create an index on them followed by `_id`, such as `{ updated_at: 1, _id: 1 }`. The source reads documents in that
+  order, and fails if you pass a different `sort`.
+- The source keeps checkpoints in `CheckpointStorage`, in the `CheckpointFilePath` directory, or else in the `CheckpointCollectionName` collection of the
+  database that it reads.
+- With `DeliverySemantic.AtLeastOnce`, a run that follows a failure can repeat some documents. With `AtMostOnce`, it can miss some but never repeats one.
+- `CheckpointStrategy.Cursor`, `CheckpointStrategy.CDC`, and `DeliverySemantic.ExactlyOnce` throw a `NotSupportedException`.
+
+> [!WARNING]
+> A checkpoint records what the source has handed on, not what the sink has written. If a pipeline fails while a sink holds documents that it hasn't written,
+> the checkpoint can already be past them, and the next run doesn't read them, even with `AtLeastOnce`. If you can't miss a document, pass a `CheckpointStorage`
+> that holds saves in memory, and copy them to permanent storage after `RunAsync` succeeds.
+
+For more information, see [MongoDB connector: Checkpoints](https://docs.npipeline.net/connectors/mongodb#checkpoints).
 
 ### Dependency Injection Integration
 
