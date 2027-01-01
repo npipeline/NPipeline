@@ -208,6 +208,30 @@ Implement the marker explicitly. NPipeline doesn't infer stateful behavior from 
 > `context.LoggerFactory` and `context.Observability.LoggerFactory` both worked. The flat forwarders are gone: there is
 > now exactly one way to reach each value.
 
+### Run code when the run succeeds
+
+To do something only if the whole run succeeds, such as saving how far a source has read, register an action. When a node
+hands an item on, a later node can still hold it, and the run can still fail. Register the action from the node:
+
+```csharp
+public override IDataStream<Order> OpenStream(PipelineContext context, CancellationToken ct)
+{
+    var position = new Position();
+
+    context.TryRegisterForRunSuccess(token => SavePositionAsync(position, token));
+    ...
+}
+```
+
+The action runs after every node has finished and before the run disposes its nodes. If the run fails or is cancelled, the
+action doesn't run. If the action throws an exception, the run fails.
+
+`TryRegisterForRunSuccess` returns `false` if no run is in progress, for example when a unit test opens a node directly. The
+action then never runs. A [sub-pipeline](pipeline-composition.md) is a run of its own, so an action registered on its context
+runs when the sub-pipeline succeeds.
+
+To checkpoint your own source, use `SourceCheckpoint` from the `NPipeline.Connectors` package, which is built on this method.
+
 ## Configuring the Context
 
 `PipelineContextConfiguration` provides factory methods for common setups:

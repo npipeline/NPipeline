@@ -61,7 +61,7 @@ A runner can run many pipelines, one after another or at the same time. A contex
 
 ## Orchestration Lifecycle
 
-`PipelineExecutionOrchestrator` coordinates the full execution. The lifecycle has four stages:
+`PipelineExecutionOrchestrator` coordinates the full execution. The lifecycle has five stages:
 
 ### 1. Setup
 
@@ -91,7 +91,11 @@ If lineage is enabled (`builder.EnableItemLevelLineage()`), the `ILineage` servi
 
 When lineage is enabled, stream items are wrapped in `LineagePacket<T>` at the source and unwrapped at the sink. Runtime contract normalization (run during binding before node instantiation) ensures every node operates on `IDataStream<LineagePacket<T>>` consistently - route options and merge strategies receive the correct wrapped type without any per-item reflection.
 
-### 4. Cleanup
+### 4. Run Success Actions
+
+If every node succeeded, the actions registered with `context.TryRegisterForRunSuccess()` run in registration order. Connector sources save their checkpoints here. An action that throws an exception fails the run, but the remaining actions still run. For more information, see [Run code when the run succeeds](../guides/pipeline-context.md#run-code-when-the-run-succeeds).
+
+### 5. Cleanup
 
 - All `IDataStream` instances are disposed (they implement `IAsyncDisposable`).
 - All `INode` instances are disposed.

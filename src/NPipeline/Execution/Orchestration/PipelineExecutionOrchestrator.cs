@@ -127,6 +127,10 @@ internal sealed class PipelineExecutionOrchestrator : IPipelineExecutionOrchestr
             await _nodeExecutionStage.ExecuteAsync(setupResult, context, nodeOutputs).ConfigureAwait(false);
             await _lineageRecordingStage.RecordAsync(definitionType, setupResult, context).ConfigureAwait(false);
 
+            // Last, so that nothing after it can fail the run except cleanup, and before cleanup disposes the nodes, whose
+            // connections these actions can need.
+            await context.RunSuccessActionsAsync().ConfigureAwait(false);
+
             pipelineCompleted = true;
         }
         catch (Exception ex)

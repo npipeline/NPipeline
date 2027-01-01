@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using NPipeline.Connectors.Checkpointing;
 using NPipeline.Connectors.Configuration;
 using NPipeline.Connectors.Nodes;
+using NPipeline.Connectors.Tests.Checkpointing;
 using NPipeline.DataFlow.DataStreams;
 using NPipeline.Pipeline;
 using NPipeline.Connectors.Database;
@@ -99,6 +100,39 @@ public class DatabaseSourceNodeTests
         // The node resolves its own id, so it resumes from the checkpoint saved under that id.
         var dataStream = result.Should().BeOfType<InMemoryDataStream<int>>().Subject;
         dataStream.Items.Should().Equal(3, 4);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailedRun_LeavesTheRowsTheSinkStillHeldForTheNextRun(bool streamResults)
+    {
+        var storage = new InMemoryCheckpointStorage();
+        var pipeline = new CheckpointPipeline<int>(row => row) { FailTransformAt = 16 };
+
+        (await pipeline.RunAsync(Node())).Should().BeFalse();
+        pipeline.FailTransformAt = null;
+        (await pipeline.RunAsync(Node())).Should().BeTrue();
+
+        pipeline.Written.Should().Contain(Enumerable.Range(1, 30));
+
+        TestDatabaseSourceNode Node() =>
+            new(Enumerable.Range(1, 30).ToArray(), streamResults, CheckpointStrategy.Offset, checkpointStorage: storage);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InMemory_TheSameNodeResumesInALaterRun(bool streamResults)
+    {
+        // A run disposes the nodes that it was given, and that must not take the node's checkpoint with it.
+        var node = new TestDatabaseSourceNode(Enumerable.Range(1, 30).ToArray(), streamResults, CheckpointStrategy.InMemory);
+        var pipeline = new CheckpointPipeline<int>(row => row);
+
+        (await pipeline.RunAsync(node)).Should().BeTrue();
+        (await pipeline.RunAsync(node)).Should().BeTrue();
+
+        pipeline.Written.Should().Equal(Enumerable.Range(1, 30));
     }
 
     private sealed class TestDatabaseSourceNode : DatabaseSourceNode<FakeDatabaseReader, int>

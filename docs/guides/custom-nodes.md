@@ -131,6 +131,9 @@ public class DatabaseSink : SinkNode<Order>, IAsyncDisposable
 }
 ```
 
+Write everything before `ConsumeAsync` returns, not in `DisposeAsync`. Once every node has finished, a source with a
+checkpoint records its items as written, and later runs don't read them again.
+
 > ⚠️ **Warning:** You must consume the `input` parameter in `ConsumeAsync`. The `SinkNodeInputConsumptionAnalyzer` (NP9301) will error if you don't.
 
 ## Resource Disposal

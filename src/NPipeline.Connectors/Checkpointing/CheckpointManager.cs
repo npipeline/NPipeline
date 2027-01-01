@@ -6,6 +6,10 @@ namespace NPipeline.Connectors.Checkpointing;
 /// <summary>
 ///     Manages checkpoint operations with configurable intervals and automatic saving.
 /// </summary>
+/// <remarks>
+///     It saves at every interval and when it's disposed, whether or not the run succeeds. A source that must not skip items
+///     after a failed run uses <see cref="SourceCheckpoint" /> instead.
+/// </remarks>
 public class CheckpointManager : IAsyncDisposable
 {
     private readonly CheckpointIntervalConfiguration _intervalConfig;

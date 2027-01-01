@@ -183,7 +183,8 @@ The `MongoConfiguration` class provides configuration options:
 | `CheckpointStorage`     | `ICheckpointStorage?` | null       | Where the source keeps checkpoints              |
 | `CheckpointFilePath`    | `string?`             | null       | Directory for checkpoint files, if `CheckpointStorage` isn't set |
 | `CheckpointCollectionName` | `string`           | `"pipeline_checkpoints"` | Collection for checkpoints, if neither `CheckpointStorage` nor `CheckpointFilePath` is set |
-| `CheckpointInterval`    | `CheckpointIntervalConfiguration` | 100 documents or 10 seconds | How often the source saves a checkpoint |
+| `CheckpointSaving`      | `CheckpointSaving`    | WhenRunSucceeds | When the source saves a checkpoint with `AtLeastOnce`: `WhenRunSucceeds` or `WhileReading` |
+| `CheckpointInterval`    | `CheckpointIntervalConfiguration` | 100 documents or 10 seconds | How often the source saves a checkpoint with `WhileReading` or `AtMostOnce` |
 | `DeliverySemantic`      | `DeliverySemantic`    | AtLeastOnce | `AtLeastOnce` or `AtMostOnce`. Applies only with a checkpoint strategy |
 
 ### Client settings
@@ -328,13 +329,15 @@ var source = new MongoSourceNode<Customer>(connectionString, configuration);
   order, and fails if you pass a different `sort`.
 - The source keeps checkpoints in `CheckpointStorage`, in the `CheckpointFilePath` directory, or else in the `CheckpointCollectionName` collection of the
   database that it reads.
-- With `DeliverySemantic.AtLeastOnce`, a run that follows a failure can repeat some documents. With `AtMostOnce`, it can miss some but never repeats one.
+- With `DeliverySemantic.AtLeastOnce`, the source saves the checkpoint when the run succeeds. After a failed run, the next run reads the same documents again and
+  never misses one. With `AtMostOnce`, it can miss some but never repeats one.
 - `CheckpointStrategy.Cursor`, `CheckpointStrategy.CDC`, and `DeliverySemantic.ExactlyOnce` throw a `NotSupportedException`.
 
+To resume a long read near where it failed, set `CheckpointSaving = CheckpointSaving.WhileReading`.
+
 > [!WARNING]
-> A checkpoint records what the source has handed on, not what the sink has written. If a pipeline fails while a sink holds documents that it hasn't written,
-> the checkpoint can already be past them, and the next run doesn't read them, even with `AtLeastOnce`. If you can't miss a document, pass a `CheckpointStorage`
-> that holds saves in memory, and copy them to permanent storage after `RunAsync` succeeds.
+> With `WhileReading`, a failed run can lose documents that a batching, buffering, or parallel node still held, and `MongoSinkNode<T>` writes in batches. Use it only
+> when every node finishes a document before it asks for the next one, or when you can accept missing some documents.
 
 For more information, see [MongoDB connector: Checkpoints](https://docs.npipeline.net/connectors/mongodb#checkpoints).
 

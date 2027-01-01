@@ -113,27 +113,45 @@ The source supports the following strategies:
 - **Storage.** The source keeps checkpoints in `CheckpointStorage` if it's set, then in the `CheckpointFilePath` directory,
   or else in the `CheckpointCollectionName` collection of the database that it reads. To use that collection, the source
   needs permission to write to it. To keep checkpoints in another MongoDB database, pass a `MongoCheckpointStorage`.
-- **Interval.** The source saves a checkpoint every `CheckpointInterval`, which is 100 documents or 10 seconds by default,
-  and when the read completes. Each save is a write to the storage, so raise `RowCountInterval` for a large collection.
 - **Keys.** A checkpoint is stored under the node's ID, the node's type, and the names of the database and collection, so a
   renamed node starts again. If two pipelines read the same collection from nodes with the same ID, give each pipeline
   its own storage or `CheckpointCollectionName`. Otherwise, each pipeline skips the documents that the other one read.
 - **Starting again.** To read from the start, delete the checkpoint, for example with `CheckpointStorage.DeleteAsync`. If
   you change the checkpoint fields, the source fails until you delete the checkpoint or restore the fields.
 
-`DeliverySemantic` decides which documents the source reads again after a run that didn't finish:
+`DeliverySemantic` decides which documents the next run reads after a run that fails or is cancelled:
 
-- **`AtLeastOnce`** (default) - Saves a checkpoint after it hands documents on. The next run can repeat some documents, so
-  use a sink that can repeat a write safely, such as an upsert.
-- **`AtMostOnce`** - Saves a checkpoint before it hands documents on. The next run never repeats a document, but can miss as
-  many as one save covers: `RowCountInterval` documents, up to one cursor batch. `TimeInterval` isn't used.
+- **`AtLeastOnce`** (default) - The source saves the checkpoint once, when it has read the last document and the run has
+  succeeded, so every sink has written its documents. The next run reads the same documents again and never misses one, so
+  use a sink that can repeat a write safely, such as an upsert. If a node stops reading early, the checkpoint doesn't move.
+- **`AtMostOnce`** - The source saves a checkpoint before it hands documents on. The next run never repeats a document, but can
+  miss as many as one save covers: `CheckpointInterval.RowCountInterval` documents, up to one cursor batch.
 - **`ExactlyOnce`** - Throws a `NotSupportedException`.
 
+If the source can't save a checkpoint, the run fails.
+
+#### Save checkpoints while reading
+
+With `AtLeastOnce`, if a long read fails, the next run starts it again. To resume near where it stopped instead, save
+checkpoints while reading:
+
+```csharp
+config.CheckpointSaving = CheckpointSaving.WhileReading;
+config.CheckpointInterval = new CheckpointIntervalConfiguration
+{
+    RowCountInterval = 10_000,
+    TimeInterval = TimeSpan.FromMinutes(1)
+};
+```
+
+The source then saves a checkpoint every `CheckpointInterval`, and when the run succeeds. Each save is a write to the storage,
+so avoid short intervals for a large collection.
+
 > [!WARNING]
-> A checkpoint records what the source has handed on, not what the sink has written. If a pipeline fails while a sink holds
-> documents that it hasn't written, the checkpoint can already be past them, and the next run doesn't read them, even with
-> `AtLeastOnce`. If you can't miss a document, pass a `CheckpointStorage` that holds saves in memory, and copy them to
-> permanent storage after `RunAsync` succeeds.
+> With `WhileReading`, a failed run can lose documents. The source runs ahead of nodes that batch, buffer, or work in
+> parallel, and `MongoSinkNode<T>` writes in batches. A saved checkpoint can be past documents that such a node still holds,
+> and if the run then fails, no later run reads them. Use it only when every node finishes a document before it asks for the
+> next one, or when you can accept missing some documents.
 
 ## Change Stream Source - `MongoChangeStreamSourceNode<T>`
 
@@ -253,7 +271,8 @@ var sink = new MongoSinkNode<ProcessedOrder>(
 | `CheckpointStorage` | `ICheckpointStorage?` | `null` | Where the source keeps checkpoints |
 | `CheckpointFilePath` | `string?` | `null` | Directory for checkpoint files, if `CheckpointStorage` isn't set |
 | `CheckpointCollectionName` | `string` | `"pipeline_checkpoints"` | Collection for checkpoints, if neither `CheckpointStorage` nor `CheckpointFilePath` is set |
-| `CheckpointInterval` | `CheckpointIntervalConfiguration` | 100 documents or 10 seconds | How often the source saves a checkpoint |
+| `CheckpointSaving` | `CheckpointSaving` | `WhenRunSucceeds` | When the source saves a checkpoint with `AtLeastOnce`: `WhenRunSucceeds` or `WhileReading` |
+| `CheckpointInterval` | `CheckpointIntervalConfiguration` | 100 documents or 10 seconds | How often the source saves a checkpoint with `WhileReading` or `AtMostOnce` |
 | `DeliverySemantic` | `DeliverySemantic` | `AtLeastOnce` | `AtLeastOnce` or `AtMostOnce`. Applies only with a checkpoint strategy |
 
 The checkpoint settings and `DeliverySemantic` apply to `MongoSourceNode<T>`. They don't change what a sink does.

@@ -7,7 +7,10 @@ using NPipeline.Connectors.MongoDB.Exceptions;
 using NPipeline.Connectors.MongoDB.Mapping;
 using NPipeline.Connectors.MongoDB.Nodes;
 using NPipeline.Connectors.MongoDB.Tests.Fixtures;
+using NPipeline.DataFlow;
+using NPipeline.ErrorHandling;
 using NPipeline.Execution;
+using NPipeline.Nodes;
 using NPipeline.Pipeline;
 
 namespace NPipeline.Connectors.MongoDB.Tests.Integration;
@@ -20,12 +23,14 @@ namespace NPipeline.Connectors.MongoDB.Tests.Integration;
 public sealed class MongoCheckpointIntegrationTests : IAsyncLifetime, IDisposable
 {
     private readonly MongoClient _client;
+    private readonly string _connectionString;
     private readonly string _databaseName = $"checkpoints_{Guid.NewGuid():N}";
     private readonly IMongoCollection<BsonDocument> _items;
 
     public MongoCheckpointIntegrationTests(MongoTestContainerFixture fixture)
     {
-        _client = new MongoClient(fixture.ConnectionString);
+        _connectionString = fixture.ConnectionString;
+        _client = new MongoClient(_connectionString);
         _items = Database.GetCollection<BsonDocument>("items");
     }
 
@@ -164,8 +169,47 @@ public sealed class MongoCheckpointIntegrationTests : IAsyncLifetime, IDisposabl
         (await ReadAsync(configuration)).Should().Equal(4, 5);
     }
 
+    [Theory]
+    [InlineData(16, false)]
+    [InlineData(null, true)]
+    public async Task AtLeastOnce_AFailedRun_LosesNothingThatTheSinkHadNotWritten(int? failTransformAt, bool failLastWrite)
+    {
+        var configuration = Offset("seq");
+        await InsertAsync(Enumerable.Range(1, 35).Select(id => (id, id)).ToArray());
+        var written = new List<int>();
+
+        var failing = () => RunBatchingPipelineAsync(configuration, written, failTransformAt, failLastWrite);
+        _ = await failing.Should().ThrowAsync<PipelineException>();
+        written.Should().NotContain(35);
+
+        await RunBatchingPipelineAsync(configuration, written);
+        written.Should().Contain(Enumerable.Range(1, 35));
+
+        written.Clear();
+        await RunBatchingPipelineAsync(configuration, written);
+        written.Should().BeEmpty();
+    }
+
     [Fact]
-    public async Task AtLeastOnce_APipelineThatFails_ReadsAgainFromTheLastSavedCheckpoint()
+    public async Task AtLeastOnce_SavingInTheSourceDatabase_WorksWhenTheSourceOwnsItsClient()
+    {
+        // The checkpoint is saved after the sinks finish, through the client that the run then disposes with the node.
+        await InsertAsync((1, 1), (2, 2));
+        var written = new List<int>();
+
+        for (var run = 0; run < 2; run++)
+        {
+            var configuration = Offset("seq");
+            configuration.CheckpointStorage = null;
+            configuration.DatabaseName = _databaseName;
+            await RunBatchingPipelineAsync(new MongoSourceNode<Item>(_connectionString, configuration, customMapper: Map), written);
+        }
+
+        written.Should().Equal(1, 2);
+    }
+
+    [Fact]
+    public async Task WhileReading_AFailedRun_ResumesFromTheLastSavedCheckpoint()
     {
         var configuration = Offset("seq", rowInterval: 3);
         await InsertAsync(Enumerable.Range(1, 10).Select(id => (id, id)).ToArray());
@@ -429,11 +473,13 @@ public sealed class MongoCheckpointIntegrationTests : IAsyncLifetime, IDisposabl
         _ = await read.Should().ThrowAsync<UnauthorizedAccessException>();
     }
 
-    private static MongoConfiguration Offset(string field, int rowInterval = 100, ICheckpointStorage? storage = null)
+    /// <summary>Saves while reading if <paramref name="rowInterval" /> is given, and otherwise when the run succeeds.</summary>
+    private static MongoConfiguration Offset(string field, int? rowInterval = null, ICheckpointStorage? storage = null)
     {
         var configuration = Configuration(CheckpointStrategy.Offset, storage ?? new InMemoryCheckpointStorage());
         configuration.CheckpointOffsetField = field;
-        configuration.CheckpointInterval = new CheckpointIntervalConfiguration { RowCountInterval = rowInterval, TimeInterval = TimeSpan.Zero };
+        configuration.CheckpointSaving = rowInterval is null ? CheckpointSaving.WhenRunSucceeds : CheckpointSaving.WhileReading;
+        configuration.CheckpointInterval = new CheckpointIntervalConfiguration { RowCountInterval = rowInterval ?? 1, TimeInterval = TimeSpan.Zero };
         return configuration;
     }
 
@@ -479,6 +525,13 @@ public sealed class MongoCheckpointIntegrationTests : IAsyncLifetime, IDisposabl
     private async Task RunPipelineAsync(MongoConfiguration configuration, Action<Item> process, string nodeName = "items-in") =>
         await PipelineRunner.Create().RunAsync(new ReadPipeline(Source(configuration), nodeName, process), new PipelineContext());
 
+    private Task RunBatchingPipelineAsync(MongoConfiguration configuration, List<int> written, int? failTransformAt = null, bool failLastWrite = false) =>
+        RunBatchingPipelineAsync(Source(configuration), written, failTransformAt, failLastWrite);
+
+    private static Task RunBatchingPipelineAsync(
+        MongoSourceNode<Item> source, List<int> written, int? failTransformAt = null, bool failLastWrite = false) =>
+        PipelineRunner.Create().RunAsync(new BatchingPipeline(source, written, failTransformAt, failLastWrite), new PipelineContext());
+
     private Task InsertAsync(params (int Id, int Seq)[] items) =>
         _items.InsertManyAsync(items.Select(item => new BsonDocument { { "_id", item.Id }, { "seq", item.Seq } }));
 
@@ -491,6 +544,42 @@ public sealed class MongoCheckpointIntegrationTests : IAsyncLifetime, IDisposabl
     {
         public void Define(PipelineBuilder builder, PipelineContext context) =>
             builder.Connect(builder.AddSource(source, nodeName), builder.AddSink(process, "process"));
+    }
+
+    private sealed class BatchingPipeline(MongoSourceNode<Item> source, List<int> written, int? failTransformAt, bool failLastWrite) : IPipelineDefinition
+    {
+        public void Define(PipelineBuilder builder, PipelineContext context)
+        {
+            var transform = builder.AddTransform(
+                (Item item) => item.Id == failTransformAt ? throw new InvalidOperationException("boom") : item, "transform");
+
+            _ = builder.Connect(builder.AddSource(source, "items-in"), transform);
+            _ = builder.Connect(transform, builder.AddSink(new BatchingSink(written, failLastWrite), "sink"));
+        }
+    }
+
+    private sealed class BatchingSink(List<int> written, bool failLastWrite) : SinkNode<Item>
+    {
+        public override async Task ConsumeAsync(IDataStream<Item> input, PipelineContext context, CancellationToken cancellationToken)
+        {
+            var batch = new List<int>();
+
+            await foreach (var item in input.WithCancellation(cancellationToken))
+            {
+                batch.Add(item.Id);
+
+                if (batch.Count < 10)
+                    continue;
+
+                written.AddRange(batch);
+                batch.Clear();
+            }
+
+            if (failLastWrite)
+                throw new InvalidOperationException("boom");
+
+            written.AddRange(batch);
+        }
     }
 
     private sealed class DerivedSource(

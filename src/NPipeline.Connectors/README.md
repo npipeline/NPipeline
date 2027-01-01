@@ -196,6 +196,7 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>
     protected virtual int FetchSize => 100;
     protected virtual DeliverySemantic DeliverySemantic => DeliverySemantic.AtLeastOnce;
     protected virtual CheckpointStrategy CheckpointStrategy => CheckpointStrategy.None;
+    protected virtual CheckpointSaving CheckpointSaving => CheckpointSaving.WhenRunSucceeds;
 }
 ```
 
@@ -259,6 +260,18 @@ public enum CheckpointStrategy
     CDC        // Change Data Capture checkpointing (WAL/LSN position)
 }
 ```
+
+**CheckpointSaving** - When a source saves its checkpoint:
+
+```csharp
+public enum CheckpointSaving
+{
+    WhenRunSucceeds,  // Once, after every sink has finished. A failed run never makes the next one miss an item
+    WhileReading      // At intervals. A failed run can lose items that a batching or parallel node still held
+}
+```
+
+To checkpoint a source of your own, use `SourceCheckpoint`, which applies these rules.
 
 #### Utilities
 

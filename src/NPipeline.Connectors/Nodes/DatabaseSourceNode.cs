@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using NPipeline.Connectors.Checkpointing;
 using NPipeline.Connectors.Configuration;
@@ -18,7 +19,7 @@ namespace NPipeline.Connectors.Nodes;
 public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisposable
     where TReader : IDatabaseReader
 {
-    private CheckpointManager? _checkpointManager;
+    private SourceCheckpoint? _checkpoint;
     private InMemoryCheckpointStorage? _inMemoryStorage;
 
     /// <summary>
@@ -49,7 +50,11 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
     ///     Gets a unique identifier for this source node instance for checkpoint tracking.
     ///     Virtual property for extensions.
     /// </summary>
-    protected virtual string CheckpointId => GetType().FullName ?? GetType().Name;
+    /// <remarks>
+    ///     Not <see cref="Type.FullName" />, which includes the version of <typeparamref name="T" />'s assembly: a new version of
+    ///     an application would not find its checkpoint.
+    /// </remarks>
+    protected virtual string CheckpointId => GetType().ToString();
 
     /// <summary>
     ///     Gets the pipeline identifier for checkpoint namespacing.
@@ -64,7 +69,14 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
     protected virtual ICheckpointStorage? CheckpointStorage => null;
 
     /// <summary>
-    ///     Gets the checkpoint interval configuration.
+    ///     Gets when a checkpoint is saved. When results are buffered rather than streamed, it's always saved when the run
+    ///     succeeds, because every row is read before the first one is handed on.
+    ///     Virtual property for extensions.
+    /// </summary>
+    protected virtual CheckpointSaving CheckpointSaving => CheckpointSaving.WhenRunSucceeds;
+
+    /// <summary>
+    ///     Gets how often a checkpoint is saved while reading, with <see cref="CheckpointSaving.WhileReading" />.
     ///     Virtual property for extensions.
     /// </summary>
     protected virtual CheckpointIntervalConfiguration CheckpointInterval => new();
@@ -82,14 +94,11 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
     /// <summary>
     ///     Disposes resources used by the source node.
     /// </summary>
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
+        // The in-memory checkpoints stay usable: a run disposes its nodes, and a later run can be given the same node.
         GC.SuppressFinalize(this);
-
-        if (_checkpointManager != null)
-            await _checkpointManager.DisposeAsync().ConfigureAwait(false);
-
-        _inMemoryStorage?.Dispose();
+        return ValueTask.CompletedTask;
     }
 
     /// <summary>
@@ -189,12 +198,16 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
             ? nodeId
             : PipelineId;
 
-        _checkpointManager = new CheckpointManager(
+        _checkpoint = new SourceCheckpoint(
+            context,
             storage,
             pipelineId,
             CheckpointId,
-            CheckpointStrategy,
-            CheckpointInterval);
+            StreamResults ? CheckpointSaving : CheckpointSaving.WhenRunSucceeds,
+            CheckpointInterval)
+        {
+            PreviousNodeId = CheckpointId == GetType().ToString() ? GetType().FullName : null,
+        };
     }
 
     /// <summary>
@@ -234,9 +247,9 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
         // Load checkpoint if available
         long startOffset = 0;
 
-        if (_checkpointManager != null)
+        if (_checkpoint != null)
         {
-            var checkpoint = await _checkpointManager.LoadAsync(cancellationToken).ConfigureAwait(false);
+            var checkpoint = await _checkpoint.LoadAsync(cancellationToken).ConfigureAwait(false);
             startOffset = checkpoint?.GetAsOffset() ?? 0;
         }
 
@@ -257,9 +270,8 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
             await UpdateCheckpointAsync(reader, currentRow, false, cancellationToken).ConfigureAwait(false);
         }
 
-        // Save final checkpoint and clear if successful
-        if (_checkpointManager != null)
-            await _checkpointManager.SaveAsync(cancellationToken).ConfigureAwait(false);
+        if (_checkpoint != null)
+            await _checkpoint.CompleteAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -279,9 +291,9 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
         // Load checkpoint if available
         long startOffset = 0;
 
-        if (_checkpointManager != null)
+        if (_checkpoint != null)
         {
-            var checkpoint = await _checkpointManager.LoadAsync(cancellationToken).ConfigureAwait(false);
+            var checkpoint = await _checkpoint.LoadAsync(cancellationToken).ConfigureAwait(false);
             startOffset = checkpoint?.GetAsOffset() ?? 0;
         }
 
@@ -302,9 +314,8 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
             await UpdateCheckpointAsync(reader, currentRow, false, cancellationToken).ConfigureAwait(false);
         }
 
-        // Save final checkpoint
-        if (_checkpointManager != null)
-            await _checkpointManager.SaveAsync(cancellationToken).ConfigureAwait(false);
+        if (_checkpoint != null)
+            await _checkpoint.CompleteAsync(cancellationToken).ConfigureAwait(false);
 
         return items;
     }
@@ -314,7 +325,7 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
     /// </summary>
     /// <param name="reader">The database reader.</param>
     /// <param name="currentRow">The current row number.</param>
-    /// <param name="forceSave">Force immediate save.</param>
+    /// <param name="forceSave">Save now, even though the run can still fail and the next run would then miss rows.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     protected virtual async Task UpdateCheckpointAsync(
         TReader reader,
@@ -322,7 +333,7 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
         bool forceSave,
         CancellationToken cancellationToken)
     {
-        if (_checkpointManager == null)
+        if (_checkpoint == null)
             return;
 
         switch (CheckpointStrategy)
@@ -331,7 +342,7 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
             case CheckpointStrategy.Offset:
             {
                 var offset = GetCurrentOffset(reader) ?? currentRow;
-                await _checkpointManager.UpdateOffsetAsync(offset, null, forceSave, cancellationToken).ConfigureAwait(false);
+                await MoveAsync(offset.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
                 break;
             }
 
@@ -342,7 +353,7 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
                 if (keyValues != null)
                 {
                     var serialized = string.Join("|", keyValues.Select(kv => $"{kv.Key}={kv.Value}"));
-                    await _checkpointManager.UpdateAsync(serialized, null, forceSave, cancellationToken).ConfigureAwait(false);
+                    await MoveAsync(serialized).ConfigureAwait(false);
                 }
 
                 break;
@@ -350,7 +361,7 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
 
             case CheckpointStrategy.Cursor:
             {
-                await _checkpointManager.UpdateOffsetAsync(currentRow, null, forceSave, cancellationToken).ConfigureAwait(false);
+                await MoveAsync(currentRow.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
                 break;
             }
 
@@ -363,6 +374,11 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
                 // No checkpointing
                 break;
         }
+
+        Task MoveAsync(string position) =>
+            forceSave
+                ? _checkpoint.SaveNowAsync(position, cancellationToken)
+                : _checkpoint.AdvanceAsync(position, cancellationToken);
     }
 
     /// <summary>
@@ -371,10 +387,10 @@ public abstract class DatabaseSourceNode<TReader, T> : SourceNode<T>, IAsyncDisp
     /// <returns>The offset value, or 0 if no checkpoint exists.</returns>
     protected async Task<long> GetCheckpointOffsetAsync(CancellationToken cancellationToken = default)
     {
-        if (_checkpointManager == null)
+        if (_checkpoint == null)
             return 0;
 
-        var checkpoint = await _checkpointManager.LoadAsync(cancellationToken).ConfigureAwait(false);
+        var checkpoint = await _checkpoint.LoadAsync(cancellationToken).ConfigureAwait(false);
         return checkpoint?.GetAsOffset() ?? 0;
     }
 }

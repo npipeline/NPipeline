@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.ExceptionServices;
 using NPipeline.Configuration;
 using NPipeline.ErrorHandling;
 using NPipeline.Lineage;
@@ -102,6 +103,9 @@ public sealed class PipelineContext : IAsyncDisposable
     // fire-and-forget so a subsequent DisposeAsync can await them instead of leaving unobserved work behind.
     private List<Task>? _lateDisposals;
     private volatile RunCancellation? _runCancellation;
+
+    // Null unless a run is in progress and its nodes haven't all finished. Guarded by _disposalGate.
+    private List<Func<CancellationToken, ValueTask>>? _runSuccessActions;
     private int _used;
 
     /// <summary>
@@ -441,7 +445,50 @@ public sealed class PipelineContext : IAsyncDisposable
 
         var runCancellation = new RunCancellation(this, linked);
         _runCancellation = runCancellation;
+
+        lock (_disposalGate)
+        {
+            _runSuccessActions = [];
+        }
+
         return runCancellation;
+    }
+
+    /// <summary>
+    ///     Runs the actions registered with <see cref="TryRegisterForRunSuccess" />, in registration order. Each one runs even
+    ///     if an earlier one failed, because they're independent: one source's checkpoint doesn't depend on another's.
+    /// </summary>
+    internal async Task RunSuccessActionsAsync()
+    {
+        List<Exception>? errors = null;
+
+        foreach (var action in TakeRunSuccessActions())
+        {
+            try
+            {
+                await action(CancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                (errors ??= []).Add(ex);
+            }
+        }
+
+        if (errors is { Count: 1 })
+            ExceptionDispatchInfo.Capture(errors[0]).Throw();
+
+        if (errors is not null)
+            throw new AggregateException("Several actions registered for the run's success failed.", errors);
+    }
+
+    private List<Func<CancellationToken, ValueTask>> TakeRunSuccessActions()
+    {
+        lock (_disposalGate)
+        {
+            var actions = _runSuccessActions;
+            _runSuccessActions = null;
+            return actions ?? [];
+        }
     }
 
     /// <summary>
@@ -529,6 +576,32 @@ public sealed class PipelineContext : IAsyncDisposable
         }
 
         DisposeLateRegistration(disposable);
+    }
+
+    /// <summary>
+    ///     Registers an action to run once the run has succeeded: every node has finished, so every sink has consumed its whole
+    ///     input. Use it for work that a failed run must not do, such as saving how far a source has read.
+    /// </summary>
+    /// <param name="action">
+    ///     The action. It runs before the run's nodes are disposed, and its token is the run's. If it throws, the run fails.
+    /// </param>
+    /// <returns>
+    ///     <c>true</c> if the action is registered. <c>false</c> if no run is in progress, such as in a unit test that opens a
+    ///     node directly, or if the run's nodes have already finished. The action then never runs.
+    /// </returns>
+    /// <remarks>
+    ///     When the run fails or is cancelled, the action is dropped. A sub-pipeline is a run of its own, so an action that is
+    ///     registered on its context runs when the sub-pipeline succeeds.
+    /// </remarks>
+    public bool TryRegisterForRunSuccess(Func<CancellationToken, ValueTask> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        lock (_disposalGate)
+        {
+            _runSuccessActions?.Add(action);
+            return _runSuccessActions is not null;
+        }
     }
 
     private void DisposeLateRegistration(IAsyncDisposable disposable)
@@ -635,6 +708,7 @@ public sealed class PipelineContext : IAsyncDisposable
         {
             // Unlink first, so readers fall back to the context's own token before the linked source is disposed.
             owner._runCancellation = null;
+            _ = owner.TakeRunSuccessActions();
             source.Dispose();
         }
     }

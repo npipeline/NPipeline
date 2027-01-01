@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using NPipeline.Connectors.Checkpointing;
 using NPipeline.Connectors.Configuration;
@@ -70,8 +71,8 @@ public abstract class SqlSourceNode<T> : SourceNode<T>
         ArgumentNullException.ThrowIfNull(context);
 
         var deadLetters = OpenDeadLetterChannel(context);
-        var checkpoints = CreateCheckpointManager(context);
-        return new DataStream<T>(ReadAsync(deadLetters, checkpoints, cancellationToken), $"{GetType().Name}<{typeof(T).Name}>");
+        var checkpoint = CreateCheckpoint(context);
+        return new DataStream<T>(ReadAsync(deadLetters, checkpoint, cancellationToken), $"{GetType().Name}<{typeof(T).Name}>");
     }
 
     /// <summary>
@@ -82,13 +83,13 @@ public abstract class SqlSourceNode<T> : SourceNode<T>
     protected virtual Task<TResult> OpenWithRetryAsync<TResult>(Func<CancellationToken, Task<TResult>> open, CancellationToken cancellationToken) =>
         open(cancellationToken);
 
-    private async IAsyncEnumerable<T> ReadAsync(DeadLetterChannel deadLetters, CheckpointManager? checkpoints, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<T> ReadAsync(DeadLetterChannel deadLetters, SourceCheckpoint? checkpoint, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var (connection, command, reader) = await OpenWithRetryAsync(OpenReaderAsync, cancellationToken).ConfigureAwait(false);
 
         try
         {
-            await foreach (var item in ReadRowsAsync(reader, deadLetters, checkpoints, cancellationToken).ConfigureAwait(false))
+            await foreach (var item in ReadRowsAsync(reader, deadLetters, checkpoint, cancellationToken).ConfigureAwait(false))
             {
                 yield return item;
             }
@@ -133,7 +134,7 @@ public abstract class SqlSourceNode<T> : SourceNode<T>
         }
     }
 
-    private async IAsyncEnumerable<T> ReadRowsAsync(DbDataReader reader, DeadLetterChannel deadLetters, CheckpointManager? checkpoints, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<T> ReadRowsAsync(DbDataReader reader, DeadLetterChannel deadLetters, SourceCheckpoint? checkpoint, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var columns = new string[reader.FieldCount];
 
@@ -145,7 +146,7 @@ public abstract class SqlSourceNode<T> : SourceNode<T>
         var mapper = _map is null ? RecordBinder.Bind<T, SqlFieldReader>(columns, _binding) : null;
         var fields = new SqlFieldReader(reader);
         var row = new SqlRow(reader, columns);
-        var skip = checkpoints is null ? 0 : (await checkpoints.LoadAsync(cancellationToken).ConfigureAwait(false))?.GetAsOffset() ?? 0;
+        var skip = checkpoint is null ? 0 : (await checkpoint.LoadAsync(cancellationToken).ConfigureAwait(false))?.GetAsOffset() ?? 0;
         long recordNumber = 0;
         long emitted = 0;
 
@@ -182,23 +183,20 @@ public abstract class SqlSourceNode<T> : SourceNode<T>
                         ConnectorName, recordNumber, error, row.Describe(), cancellationToken).ConfigureAwait(false);
                 }
 
-                if (checkpoints is not null)
-                    await checkpoints.UpdateOffsetAsync(recordNumber, null, false, cancellationToken).ConfigureAwait(false);
+                if (checkpoint is not null)
+                    await checkpoint.AdvanceAsync(recordNumber.ToString(CultureInfo.InvariantCulture), cancellationToken).ConfigureAwait(false);
             }
 
-            if (checkpoints is not null)
-                await checkpoints.SaveAsync(cancellationToken).ConfigureAwait(false);
+            if (checkpoint is not null)
+                await checkpoint.CompleteAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             ConnectorDiagnostics.RecordRowsRead(ConnectorName, ConnectorName, emitted);
-
-            if (checkpoints is not null)
-                await checkpoints.DisposeAsync().ConfigureAwait(false);
         }
     }
 
-    private CheckpointManager? CreateCheckpointManager(PipelineContext context)
+    private SourceCheckpoint? CreateCheckpoint(PipelineContext context)
     {
         if (_options.CheckpointStrategy == CheckpointStrategy.None)
             return null;
@@ -207,7 +205,13 @@ public abstract class SqlSourceNode<T> : SourceNode<T>
 
         // Checkpoints belong to a position in the graph, so the node's id is the key when it has one.
         var pipelineId = context.NodeEnvironment.TryGetNodeId(this, out var nodeId) ? nodeId : "default";
-        return new CheckpointManager(storage, pipelineId, GetType().FullName ?? GetType().Name, _options.CheckpointStrategy, _options.CheckpointInterval);
+
+        // The type's full name includes the version of T's assembly, so a checkpoint stored under it was lost with every new
+        // version of the application. ToString leaves the assembly out.
+        return new SourceCheckpoint(context, storage, pipelineId, GetType().ToString(), _options.CheckpointSaving, _options.CheckpointInterval)
+        {
+            PreviousNodeId = GetType().FullName,
+        };
     }
 }
 

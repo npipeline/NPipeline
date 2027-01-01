@@ -84,7 +84,8 @@ that does not convert, is a row error.
 | `RawExcerptLength` | 256 | Characters of the failed row's values (`id=2, score=abc`) kept in the row error |
 | `CheckpointStrategy` | `None` | `InMemory` or `Offset`; see [Checkpoints](#checkpoints) |
 | `CheckpointStorage` | `null` | Where `Offset` checkpoints are kept; required for `Offset` |
-| `CheckpointInterval` | every 100 rows or 10 s | How often a checkpoint is saved (`RowCountInterval`, `TimeInterval`) |
+| `CheckpointSaving` | `WhenRunSucceeds` | When a checkpoint is saved: `WhenRunSucceeds` or `WhileReading`. See [Checkpoints](#checkpoints) |
+| `CheckpointInterval` | every 100 rows or 10 s | How often `WhileReading` saves a checkpoint (`RowCountInterval`, `TimeInterval`) |
 | `Resilience` | the connector's default | Retries connecting and running the query; see [Retries](#retries). Not on DuckDB, which runs in process |
 
 A row sent to the dead-letter sink arrives as a `ConnectorRecordFailure` with the source, record number, column and
@@ -113,8 +114,8 @@ row error.
 
 ### Checkpoints
 
-`CheckpointStrategy.Offset` (with a `CheckpointStorage`) and `InMemory` record how many rows the source has handed on
-and, when the read restarts, skip that many:
+`CheckpointStrategy.Offset` (with a `CheckpointStorage`) and `InMemory` record how many rows the source has read, and skip
+that many in the next run:
 
 ```csharp
 var source = PostgresConnector.Source<Order>(connectionString, "SELECT * FROM orders ORDER BY id",
@@ -122,25 +123,50 @@ var source = PostgresConnector.Source<Order>(connectionString, "SELECT * FROM or
     {
         CheckpointStrategy = CheckpointStrategy.Offset,
         CheckpointStorage = new FileCheckpointStorage("checkpoints"),
-        CheckpointInterval = new CheckpointIntervalConfiguration { RowCountInterval = 10_000, TimeInterval = TimeSpan.FromMinutes(1) },
     });
 ```
 
 - **Order.** Skipping lands on the same rows only when the query returns them in a stable order, so give it an
-  `ORDER BY` on a unique, increasing key (an identity column, or a timestamp plus the key). Without one, a restart can
+  `ORDER BY` on a unique, increasing key (an identity column, or a timestamp plus the key). Without one, a later run can
   skip rows it never read or read rows twice. The SQL Server and PostgreSQL connector packages include
   analyzers that warn when a checkpointing query has no `ORDER BY`.
-- **At least once.** A checkpoint is saved every `CheckpointInterval` and when the read ends, fails or is cancelled.
-  After a crash, the rows read since the last save are read again.
+- **At least once.** The checkpoint is saved once, when the query was read to its end and the run has succeeded, so every
+  sink has written its rows. After a run that fails or is cancelled, the next run reads the same rows again and never
+  misses one, so use a sink that can repeat a write, such as an upsert. If the checkpoint can't be saved, the run fails.
 - **Later runs.** A completed read keeps its checkpoint, so the next run skips the rows already read and emits only
   rows that sort after them: with `ORDER BY id` on an append-only table, each run reads what is new. To read from the
   start, delete the checkpoint (`CheckpointStorage.DeleteAsync`).
+- **Stopping early.** If a node stops reading before the query's last row, the checkpoint doesn't move, even though the run
+  succeeds.
 - **Cost.** Skipped rows are still read from the server and discarded. For a large table, a query that filters on the
   key (`WHERE id > @since`) reads less.
 - **Storage.** `FileCheckpointStorage` keeps checkpoints in a directory; `SqlServerCheckpointStorage`,
   `PostgresCheckpointStorage`, `MySqlCheckpointStorage` and `SnowflakeCheckpointStorage` keep them in a table
   (`pipeline_checkpoints` by default). Checkpoints are keyed by the node's id, so a renamed node starts again.
 - In-memory checkpoints belong to the source node, so the same node must be reused to resume.
+
+#### Save checkpoints while reading
+
+If a long read fails, the next run starts it again. To resume near where it stopped instead, save checkpoints while reading:
+
+```csharp
+var source = PostgresConnector.Source<Order>(connectionString, "SELECT * FROM orders ORDER BY id",
+    o => o with
+    {
+        CheckpointStrategy = CheckpointStrategy.Offset,
+        CheckpointStorage = new FileCheckpointStorage("checkpoints"),
+        CheckpointSaving = CheckpointSaving.WhileReading,
+        CheckpointInterval = new CheckpointIntervalConfiguration { RowCountInterval = 10_000, TimeInterval = TimeSpan.FromMinutes(1) },
+    });
+```
+
+The source then saves a checkpoint every `CheckpointInterval`, and when the run succeeds.
+
+> [!WARNING]
+> With `WhileReading`, a failed run can lose rows. The source runs ahead of nodes that batch, buffer or work in parallel,
+> and the SQL sinks write in batches. A saved checkpoint can be past rows that such a node still holds, and if the run then
+> fails, no later run reads them. Use it only when every node finishes a row before it asks for the next one, or when
+> you can accept missing some rows.
 
 ## Writing
 

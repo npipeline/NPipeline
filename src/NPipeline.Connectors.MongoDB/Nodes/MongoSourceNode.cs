@@ -159,6 +159,11 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
     protected virtual ICheckpointStorage? CheckpointStorage => _configuration.CheckpointStorage;
 
     /// <summary>
+    ///     Gets when the source saves its checkpoint.
+    /// </summary>
+    protected virtual CheckpointSaving CheckpointSaving => _configuration.CheckpointSaving;
+
+    /// <summary>
     ///     Gets the checkpoint interval configuration.
     /// </summary>
     protected virtual CheckpointIntervalConfiguration CheckpointInterval => _configuration.CheckpointInterval;
@@ -294,9 +299,9 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
     {
         // Checkpoints belong to a position in the graph, so the node's id is the key when it has one.
         var pipelineId = context.NodeEnvironment.TryGetNodeId(this, out var nodeId) ? nodeId : PipelineId;
-        var manager = new CheckpointManager(ResolveCheckpointStorage(database), pipelineId, CheckpointId, CheckpointStrategy, CheckpointInterval);
+        var checkpoint = new SourceCheckpoint(context, ResolveCheckpointStorage(database), pipelineId, CheckpointId, CheckpointSaving, CheckpointInterval);
 
-        return new MongoSourceCheckpoint(manager, position, DeliverySemantic, CheckpointInterval.RowCountInterval);
+        return new MongoSourceCheckpoint(checkpoint, position, DeliverySemantic, CheckpointInterval.RowCountInterval);
     }
 
     private async IAsyncEnumerable<T> StreamDataAsync(PipelineContext context, [EnumeratorCancellation] CancellationToken cancellationToken)

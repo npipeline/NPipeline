@@ -123,15 +123,21 @@ public abstract record SqlSourceOptions : SqlNodeOptions
 
     /// <summary>
     ///     Checkpointing: <see cref="CheckpointStrategy.None" /> (the default), <see cref="CheckpointStrategy.InMemory" />, or
-    ///     <see cref="CheckpointStrategy.Offset" />, which records how many rows were read and skips that many when the read
-    ///     restarts. The query needs a stable <c>ORDER BY</c> for an offset to mean the same rows.
+    ///     <see cref="CheckpointStrategy.Offset" />, which records how many rows were read and skips that many in the next
+    ///     run. The query needs a stable <c>ORDER BY</c> for an offset to mean the same rows.
     /// </summary>
     public CheckpointStrategy CheckpointStrategy { get; init; } = CheckpointStrategy.None;
 
     /// <summary>Where checkpoints are stored. Required for <see cref="CheckpointStrategy.Offset" />.</summary>
     public ICheckpointStorage? CheckpointStorage { get; init; }
 
-    /// <summary>How often a checkpoint is saved.</summary>
+    /// <summary>
+    ///     When a checkpoint is saved. Defaults to <see cref="Connectors.Configuration.CheckpointSaving.WhenRunSucceeds" />, so a failed run never makes the
+    ///     next one miss a row.
+    /// </summary>
+    public CheckpointSaving CheckpointSaving { get; init; } = CheckpointSaving.WhenRunSucceeds;
+
+    /// <summary>How often <see cref="Connectors.Configuration.CheckpointSaving.WhileReading" /> saves a checkpoint. Otherwise unused.</summary>
     public CheckpointIntervalConfiguration CheckpointInterval { get; init; } = new();
 
     /// <inheritdoc />

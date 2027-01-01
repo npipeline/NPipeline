@@ -303,10 +303,10 @@ public class MongoConfiguration
     ///     Default is AtLeastOnce.
     /// </summary>
     /// <remarks>
-    ///     <see cref="Connectors.Configuration.DeliverySemantic.AtLeastOnce" /> saves a checkpoint after documents are handed on,
-    ///     so the next run can repeat some. <see cref="Connectors.Configuration.DeliverySemantic.AtMostOnce" /> saves it before,
-    ///     so the next run can miss some but never repeats one.
-    ///     Neither waits for a sink: documents that a sink held but hadn't written when the pipeline failed can be missed.
+    ///     <see cref="Connectors.Configuration.DeliverySemantic.AtLeastOnce" /> saves a checkpoint when
+    ///     <see cref="CheckpointSaving" /> says, so the next run can repeat documents.
+    ///     <see cref="Connectors.Configuration.DeliverySemantic.AtMostOnce" /> saves it before documents are handed on, so the next
+    ///     run can miss some but never repeats one.
     ///     <see cref="Connectors.Configuration.DeliverySemantic.ExactlyOnce" /> isn't supported.
     /// </remarks>
     public DeliverySemantic DeliverySemantic { get; set; } = DeliverySemantic.AtLeastOnce;
@@ -331,7 +331,16 @@ public class MongoConfiguration
     public ICheckpointStorage? CheckpointStorage { get; set; }
 
     /// <summary>
-    ///     Gets or sets how often a checkpoint is saved while reading. It's always saved when the read completes.
+    ///     Gets or sets when a checkpoint is saved with
+    ///     <see cref="Connectors.Configuration.DeliverySemantic.AtLeastOnce" />.
+    ///     Default is WhenRunSucceeds, so a failed run never makes the next one miss a document.
+    /// </summary>
+    public CheckpointSaving CheckpointSaving { get; set; } = CheckpointSaving.WhenRunSucceeds;
+
+    /// <summary>
+    ///     Gets or sets how often a checkpoint is saved while reading. Used only with
+    ///     <see cref="Connectors.Configuration.CheckpointSaving.WhileReading" /> and with
+    ///     <see cref="Connectors.Configuration.DeliverySemantic.AtMostOnce" />.
     /// </summary>
     /// <remarks>
     ///     With <see cref="Connectors.Configuration.DeliverySemantic.AtMostOnce" />, the row count is how many documents each save
