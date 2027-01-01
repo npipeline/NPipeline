@@ -1,11 +1,14 @@
 using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using AwesomeAssertions;
+using Microsoft.Extensions.Time.Testing;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
 using NPipeline.Execution.Strategies;
 using NPipeline.Nodes;
 using NPipeline.Observability;
 using NPipeline.Pipeline;
+using NPipeline.Tests.Nodes.Batching;
 using NPipeline.Tests.Reliability.Behavior;
 
 namespace NPipeline.Tests.Execution.Strategies;
@@ -15,24 +18,26 @@ public sealed class BatchingExecutionStrategyTests
     [Fact]
     public async Task Batcher_FlushesPartialBatchOnTimeout()
     {
+        var window = TimeSpan.FromMilliseconds(200);
+        var clock = new BatchWindowClock();
         var sink = new CollectingSink<IReadOnlyCollection<int>>();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cts = new CancellationTokenSource();
 
         var run = BehaviorPipeline.RunAsync(b =>
         {
             var s = b.AddSource<StreamingSource<int>, int>("source");
-            var batch = b.AddBatcher<int>("batch", 10, TimeSpan.FromMilliseconds(200));
+            var batch = b.AddBatcher<int>("batch", 10, window);
             var k = b.AddSink<CollectingSink<IReadOnlyCollection<int>>, IReadOnlyCollection<int>>("sink");
             _ = b.AddPreconfiguredNodeInstance(s.Id, StreamingSource<int>.Unbounded([1])).AddPreconfiguredNodeInstance(k.Id, sink);
+            _ = b.SetPreconfiguredNodeInstance(batch.Id, new BatchingNode<int>(10, window, clock));
             _ = b.Connect(s, batch).Connect(batch, k);
         }, cancellationToken: cts.Token);
 
-        var deadline = DateTime.UtcNow.AddSeconds(3);
+        _ = await clock.WaitForWindowAsync();
+        var beforeWindowElapsed = sink.Items.Count;
 
-        while (sink.Items.Count == 0 && DateTime.UtcNow < deadline)
-            await Task.Delay(50);
-
-        var got = sink.Items.Count;
+        clock.Advance(window);
+        await sink.FirstItemReceived.WaitAsync(TimeSpan.FromSeconds(30));
         await cts.CancelAsync();
 
         try
@@ -44,43 +49,42 @@ public sealed class BatchingExecutionStrategyTests
             // cancelled
         }
 
-        got.Should().Be(1);
+        beforeWindowElapsed.Should().Be(0);
+        sink.Items.Should().ContainSingle().Which.Should().Equal(1);
     }
 
     [Fact]
     public async Task Batcher_DoesNotEmitBatchOfOneAfterIdleGap()
     {
-        var items = 0;
+        var window = TimeSpan.FromSeconds(1);
+        var clock = new BatchWindowClock();
+        var source = Channel.CreateUnbounded<int>();
 
-        async IAsyncEnumerable<int> IdleThenBurstAsync([EnumeratorCancellation] CancellationToken ct)
-        {
-            // The idle gap outlasts the window, so a window timed from the last emission would already have expired.
-            await Task.Delay(1_500, ct);
-            _ = Interlocked.Increment(ref items);
-            yield return 1;
-            await Task.Delay(50, ct);
-            _ = Interlocked.Increment(ref items);
-            yield return 2;
-            await Task.Delay(50, ct);
-            _ = Interlocked.Increment(ref items);
-            yield return 3;
-        }
-
-        var strategy = new BatchingExecutionStrategy(10, TimeSpan.FromSeconds(1));
-        await using var input = new DataStream<int>(IdleThenBurstAsync(CancellationToken.None), "input");
+        var strategy = new BatchingExecutionStrategy(10, window, clock);
+        await using var input = new DataStream<int>(source.Reader.ReadAllAsync(), "input");
         var context = new PipelineContext();
-        var node = new BatchingNode<int>(10, TimeSpan.FromSeconds(1));
+        var node = new BatchingNode<int>(10, window, clock);
 
         await using var output = await strategy.ExecuteAsync(input, node, context, "batch", CancellationToken.None);
+        var batching = CollectAsync();
 
-        var batches = new List<IReadOnlyCollection<int>>();
+        // The idle gap outlasts the window, so a window timed from the last emission would already have expired.
+        clock.Advance(window * 1.5);
+        var firstItemAt = clock.GetUtcNow();
+        _ = source.Writer.TryWrite(1);
+        var windowEndsAt = await clock.WaitForWindowAsync();
 
-        await foreach (var batch in output.WithCancellation(CancellationToken.None))
-            batches.Add(batch);
+        clock.Advance(window * 0.9);
+        _ = source.Writer.TryWrite(2);
+        _ = source.Writer.TryWrite(3);
+        source.Writer.Complete();
 
-        items.Should().Be(3);
-        batches.Should().ContainSingle();
-        batches[0].Should().Equal(1, 2, 3);
+        var batches = await batching.WaitAsync(TimeSpan.FromSeconds(30));
+
+        windowEndsAt.Should().Be(firstItemAt + window, "the window starts at the batch's first item");
+        batches.Should().ContainSingle().Which.Should().Equal(1, 2, 3);
+
+        async Task<List<IReadOnlyCollection<int>>> CollectAsync() => await output.ToListAsync();
     }
 
     [Fact]
@@ -145,7 +149,7 @@ public sealed class BatchingExecutionStrategyTests
 
         var act = async () =>
         {
-            await foreach (var batch in TwoItemsThenFailAsync().BatchAsync(10, TimeSpan.FromSeconds(5)))
+            await foreach (var batch in TwoItemsThenFailAsync().BatchAsync(10, TimeSpan.FromSeconds(5), new FakeTimeProvider()))
                 batches.Add(batch);
         };
 

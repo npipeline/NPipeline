@@ -1,7 +1,7 @@
-using System.Diagnostics;
 using System.Threading.Channels;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using NPipeline.DataFlow;
 using NPipeline.Nodes;
 using NPipeline.Pipeline;
@@ -24,7 +24,7 @@ public sealed class BatchingTests(ITestOutputHelper output)
 
         // Arrange
         var source = Enumerable.Range(0, 25).ToAsyncEnumerable();
-        var batchingNode = new BatchingNode<int>(10, TimeSpan.FromSeconds(5));
+        var batchingNode = new BatchingNode<int>(10, TimeSpan.FromSeconds(5), new FakeTimeProvider());
         var context = PipelineContext.CreateDefault();
 
         // Act
@@ -52,12 +52,11 @@ public sealed class BatchingTests(ITestOutputHelper output)
         var source = Enumerable.Range(0, 100).ToAsyncEnumerable();
 
         // Act
-        var batches = await source.BatchAsync(10, TimeSpan.FromMilliseconds(50)).ToListAsync();
+        var batches = await source.BatchAsync(10, TimeSpan.FromMilliseconds(50), new FakeTimeProvider()).ToListAsync();
 
-        // Assert: a window of 100 ms or less used to produce one batch per item. A stalled producer can still split a
-        // batch on a loaded machine, so this asserts batching happens rather than exact batch boundaries.
-        batches.Sum(batch => batch.Count).Should().Be(100);
-        batches.Count.Should().BeLessThan(50);
+        // Assert: a window of 100 ms or less used to produce one batch per item.
+        batches.Should().HaveCount(10);
+        batches.Should().OnlyContain(batch => batch.Count == 10);
     }
 
     [Fact]
@@ -125,7 +124,7 @@ public sealed class BatchingTests(ITestOutputHelper output)
         }
 
         // Act
-        await foreach (var batch in CountingSource().BatchAsync(5, TimeSpan.FromSeconds(5)))
+        await foreach (var batch in CountingSource().BatchAsync(5, TimeSpan.FromSeconds(5), new FakeTimeProvider()))
         {
             batch.Should().HaveCount(5);
             break;
@@ -207,7 +206,7 @@ public sealed class BatchingTests(ITestOutputHelper output)
 
         // Arrange
         var source = Enumerable.Range(0, 100).ToAsyncEnumerable();
-        var batchingNode = new BatchingNode<int>(10, TimeSpan.FromSeconds(10));
+        var batchingNode = new BatchingNode<int>(10, TimeSpan.FromSeconds(10), new FakeTimeProvider());
         var context = PipelineContext.CreateDefault();
 
         // Act
@@ -230,7 +229,7 @@ public sealed class BatchingTests(ITestOutputHelper output)
 
         // Arrange
         var source = Enumerable.Range(0, 95).ToAsyncEnumerable();
-        var batchingNode = new BatchingNode<int>(10, TimeSpan.FromSeconds(10));
+        var batchingNode = new BatchingNode<int>(10, TimeSpan.FromSeconds(10), new FakeTimeProvider());
         var context = PipelineContext.CreateDefault();
 
         // Act
@@ -253,38 +252,33 @@ public sealed class BatchingTests(ITestOutputHelper output)
         _ = output; // Parameter is unused but required for test infrastructure
 
         // Arrange
+        var window = TimeSpan.FromMilliseconds(50);
+        var clock = new BatchWindowClock();
         var channel = Channel.CreateUnbounded<int>();
-
-        _ = Task.Run(async () =>
-        {
-            for (var i = 0; i < 5; i++)
-            {
-                await channel.Writer.WriteAsync(i);
-                await Task.Delay(200);
-            }
-
-            channel.Writer.Complete();
-        });
-
-        var source = channel.Reader.ReadAllAsync();
-        var batchingNode = new BatchingNode<int>(10, TimeSpan.FromMilliseconds(50));
+        var batchingNode = new BatchingNode<int>(10, window, clock);
         var context = PipelineContext.CreateDefault();
 
-        // Act
-        var stopwatch = Stopwatch.StartNew();
-        var results = new List<IReadOnlyCollection<int>>();
+        await using var batches = batchingNode.TransformAsync(channel.Reader.ReadAllAsync(), context, CancellationToken.None).GetAsyncEnumerator();
 
-        await foreach (var batch in batchingNode.TransformAsync(source, context, CancellationToken.None))
+        for (var i = 0; i < 5; i++)
         {
-            results.Add(batch);
+            // Act
+            var next = batches.MoveNextAsync().AsTask();
+            _ = channel.Writer.TryWrite(i);
+            _ = await clock.WaitForWindowAsync();
+
+            clock.Advance(window - TimeSpan.FromMilliseconds(1));
+            var emittedEarly = next.IsCompleted;
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+
+            // Assert
+            (await next.WaitAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
+            emittedEarly.Should().BeFalse("the window has not elapsed yet");
+            batches.Current.Should().Equal(i);
         }
 
-        stopwatch.Stop();
-
-        // Assert
-        results.Should().NotBeEmpty();
-        results.First().Should().HaveCount(1); // The first item should be in its own batch due to the delay
-        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(4));
+        channel.Writer.Complete();
+        (await batches.MoveNextAsync()).Should().BeFalse();
     }
 
     [Fact]

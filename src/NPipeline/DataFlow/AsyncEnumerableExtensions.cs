@@ -50,10 +50,21 @@ public static class AsyncEnumerableExtensions
     ///     The producer stops when the consumer leaves early, and a source failure surfaces as-is, including an
     ///     <see cref="OperationCanceledException" /> that did not come from <paramref name="cancellationToken" />.
     /// </remarks>
-    public static async IAsyncEnumerable<IReadOnlyCollection<T>> BatchAsync<T>(
+    public static IAsyncEnumerable<IReadOnlyCollection<T>> BatchAsync<T>(
         this IAsyncEnumerable<T> source,
         int batchSize,
         TimeSpan timespan,
+        CancellationToken cancellationToken = default) =>
+        source.BatchAsync(batchSize, timespan, TimeProvider.System, cancellationToken);
+
+    /// <summary>
+    ///     Batches as the public overload does, timing the window on <paramref name="time" /> so tests can substitute a fake clock.
+    /// </summary>
+    internal static async IAsyncEnumerable<IReadOnlyCollection<T>> BatchAsync<T>(
+        this IAsyncEnumerable<T> source,
+        int batchSize,
+        TimeSpan timespan,
+        TimeProvider time,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -111,10 +122,9 @@ public static class AsyncEnumerableExtensions
                 // The time window starts at the batch's first item.
                 if (batch.Count < batchSize && timespan != TimeSpan.Zero)
                 {
-                    using var windowCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-
-                    if (timespan != Timeout.InfiniteTimeSpan)
-                        windowCts.CancelAfter(timespan);
+                    // A linked source cannot take a TimeProvider, so the caller's token is linked by hand.
+                    using var windowCts = new CancellationTokenSource(timespan, time);
+                    using var callerCancellation = cancellationToken.UnsafeRegister(static cts => ((CancellationTokenSource)cts!).Cancel(), windowCts);
 
                     try
                     {
