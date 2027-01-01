@@ -20,7 +20,10 @@ public class MongoUpsertWriter<T> : IMongoWriter<T>, IPreparedMongoWriter<T>
     /// <summary>
     ///     Initializes a new instance of the <see cref="MongoUpsertWriter{T}" /> class.
     /// </summary>
-    /// <param name="upsertKeyFields">The key fields to use for upsert matching. Default is "_id".</param>
+    /// <param name="upsertKeyFields">
+    ///     The document fields to match on. Every document must contain all of them. Defaults to
+    ///     <see cref="MongoConfiguration.UpsertKeyFields" />.
+    /// </param>
     /// <param name="documentMapper">Optional custom document mapper function.</param>
     /// <param name="upsertFilterBuilder">Optional custom filter builder for upsert operations.</param>
     public MongoUpsertWriter(
@@ -85,14 +88,9 @@ public class MongoUpsertWriter<T> : IMongoWriter<T>, IPreparedMongoWriter<T>
                 // Use custom filter builder if provided, otherwise build filter from the already-mapped document
                 var filter = _upsertFilterBuilder != null
                     ? _upsertFilterBuilder(item)
-                    : BuildFilterFromDocument(keyFields, document);
+                    : MongoWriteModels.KeyFilter(document, keyFields);
 
-                var replaceOne = new ReplaceOneModel<BsonDocument>(filter, document)
-                {
-                    IsUpsert = true,
-                };
-
-                writeModels.Add(replaceOne);
+                writeModels.Add(MongoWriteModels.ForUpsert(document, filter));
             }
             catch (Exception ex)
             {
@@ -132,29 +130,6 @@ public class MongoUpsertWriter<T> : IMongoWriter<T>, IPreparedMongoWriter<T>
         {
             HandleBulkWriteException(ex, configuration, writeModels.Count);
         }
-    }
-
-    /// <summary>
-    ///     Builds a filter from an already-mapped BSON document based on key fields.
-    /// </summary>
-    /// <param name="keyFields">The key fields to match on.</param>
-    /// <param name="document">The already-mapped BSON document.</param>
-    /// <returns>A filter definition for upsert matching.</returns>
-    private static FilterDefinition<BsonDocument> BuildFilterFromDocument(
-        string[] keyFields,
-        BsonDocument document)
-    {
-        var filters = new List<FilterDefinition<BsonDocument>>();
-
-        foreach (var keyField in keyFields)
-        {
-            if (document.TryGetValue(keyField, out var value))
-                filters.Add(Builders<BsonDocument>.Filter.Eq(keyField, value));
-        }
-
-        return filters.Count > 0
-            ? Builders<BsonDocument>.Filter.And(filters)
-            : Builders<BsonDocument>.Filter.Empty;
     }
 
     private static void HandleBulkWriteException(

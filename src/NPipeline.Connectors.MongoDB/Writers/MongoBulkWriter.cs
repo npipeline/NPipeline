@@ -33,6 +33,7 @@ public class MongoBulkWriter<T> : IMongoWriter<T>, IPreparedMongoWriter<T>
     /// <param name="writeModelBuilder">
     ///     Custom function to build write models for each item.
     ///     This allows mixing InsertOneModel, ReplaceOneModel, UpdateOneModel, and DeleteOneModel.
+    ///     The models are sent as built, so <see cref="OnDuplicateAction.Overwrite" /> doesn't apply to them.
     /// </param>
     /// <param name="documentMapper">Optional custom document mapper function.</param>
     public MongoBulkWriter(
@@ -42,6 +43,12 @@ public class MongoBulkWriter<T> : IMongoWriter<T>, IPreparedMongoWriter<T>
         _writeModelBuilder = writeModelBuilder ?? throw new ArgumentNullException(nameof(writeModelBuilder));
         _documentMapper = documentMapper;
     }
+
+    /// <summary>
+    ///     Gets what an item replaces with <see cref="OnDuplicateAction.Overwrite" />. Null matches on
+    ///     <see cref="MongoConfiguration.UpsertKeyFields" />.
+    /// </summary>
+    internal Func<T, FilterDefinition<BsonDocument>>? OverwriteFilterBuilder { get; init; }
 
     /// <summary>
     ///     Writes a batch of documents to MongoDB using BulkWrite.
@@ -97,9 +104,7 @@ public class MongoBulkWriter<T> : IMongoWriter<T>, IPreparedMongoWriter<T>
                 }
                 else
                 {
-                    // Default: InsertOneModel per document, with an _id fixed before the first attempt
-                    var document = MongoWriteModels.WithId(mapper(item));
-                    writeModel = new InsertOneModel<BsonDocument>(document);
+                    writeModel = MongoWriteModels.ForInsert(item, mapper(item), configuration, OverwriteFilterBuilder);
                 }
 
                 writeModels.Add(writeModel);
@@ -123,59 +128,23 @@ public class MongoBulkWriter<T> : IMongoWriter<T>, IPreparedMongoWriter<T>
         return writeModels;
     }
 
-    private static async Task SendAsync(
+    private static Task SendAsync(
         IMongoCollection<BsonDocument> collection,
         IReadOnlyList<WriteModel<BsonDocument>> writeModels,
         MongoConfiguration configuration,
-        CancellationToken cancellationToken)
-    {
-        var options = new BulkWriteOptions
-        {
-            IsOrdered = configuration.OrderedWrites,
-        };
-
-        try
-        {
-            await collection.BulkWriteAsync(writeModels, options, cancellationToken).ConfigureAwait(false);
-        }
-        catch (MongoBulkWriteException<BsonDocument> ex)
-        {
-            HandleBulkWriteException(ex, configuration, writeModels.Count);
-        }
-    }
-
-    private static void HandleBulkWriteException(
-        MongoBulkWriteException<BsonDocument> exception,
-        MongoConfiguration configuration,
-        int batchCount)
-    {
-        // Check for duplicate key errors
-        var hasDuplicateKeyError = exception.WriteErrors?.Any(e => e.Category == ServerErrorCategory.DuplicateKey) == true;
-
-        if (hasDuplicateKeyError && configuration.OnDuplicate == OnDuplicateAction.Ignore)
-        {
-            // Swallow the exception - duplicates are ignored
-            return;
-        }
-
-        var result = exception.Result;
-        var upsertsCount = result?.Upserts?.Count ?? 0;
-
-        var successCount = (result?.InsertedCount ?? 0) +
-                           (result?.ModifiedCount ?? 0) +
-                           upsertsCount +
-                           (result?.DeletedCount ?? 0);
-
-        throw new OurMongoWriteException(
-            $"Bulk write error to {configuration.CollectionName}: {exception.Message}",
-            configuration.CollectionName,
-            batchCount,
-            exception)
-        {
-            SuccessfullyWrittenCount = (int)successCount,
-            WriteErrorCode = exception.WriteErrors?.Count > 0
-                ? exception.WriteErrors[0].Code
-                : null,
-        };
-    }
+        CancellationToken cancellationToken) =>
+        MongoBatchSender.SendAsync(
+            writeModels,
+            configuration,
+            async batch => MongoBatchSender.CountWritten(await collection.BulkWriteAsync(
+                batch, new BulkWriteOptions { IsOrdered = configuration.OrderedWrites }, cancellationToken).ConfigureAwait(false)),
+            (exception, writtenCount) => new OurMongoWriteException(
+                $"Bulk write error to {configuration.CollectionName}: {exception.Message}",
+                configuration.CollectionName,
+                writeModels.Count,
+                exception)
+            {
+                SuccessfullyWrittenCount = writtenCount,
+                WriteErrorCode = MongoBatchSender.FirstReportedError(exception, configuration)?.Code,
+            });
 }

@@ -15,7 +15,9 @@ public static class MongoWriterFactory
     /// <typeparam name="T">The type of objects to write.</typeparam>
     /// <param name="strategy">The write strategy to use.</param>
     /// <param name="documentMapper">Optional custom document mapper function.</param>
-    /// <param name="upsertFilterBuilder">Optional custom filter builder for upsert operations.</param>
+    /// <param name="upsertFilterBuilder">
+    ///     Optional custom filter builder for upserts, and for inserts with <see cref="OnDuplicateAction.Overwrite" />.
+    /// </param>
     /// <param name="upsertKeyFields">Optional key fields for upsert operations.</param>
     /// <returns>An instance of <see cref="IMongoWriter{T}" /> appropriate for the strategy.</returns>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when an unsupported strategy is specified.</exception>
@@ -27,9 +29,9 @@ public static class MongoWriterFactory
     {
         return strategy switch
         {
-            MongoWriteStrategy.InsertMany => new MongoInsertManyWriter<T>(documentMapper),
+            MongoWriteStrategy.InsertMany => new MongoInsertManyWriter<T>(documentMapper) { OverwriteFilterBuilder = upsertFilterBuilder },
             MongoWriteStrategy.Upsert => new MongoUpsertWriter<T>(upsertKeyFields, documentMapper, upsertFilterBuilder),
-            MongoWriteStrategy.BulkWrite => new MongoBulkWriter<T>(documentMapper),
+            MongoWriteStrategy.BulkWrite => new MongoBulkWriter<T>(documentMapper) { OverwriteFilterBuilder = upsertFilterBuilder },
             _ => throw new ArgumentOutOfRangeException(nameof(strategy), strategy, $"Unsupported write strategy: {strategy}"),
         };
     }
@@ -40,7 +42,9 @@ public static class MongoWriterFactory
     /// <typeparam name="T">The type of objects to write.</typeparam>
     /// <param name="configuration">The MongoDB configuration.</param>
     /// <param name="documentMapper">Optional custom document mapper function.</param>
-    /// <param name="upsertFilterBuilder">Optional custom filter builder for upsert operations.</param>
+    /// <param name="upsertFilterBuilder">
+    ///     Optional custom filter builder for upserts, and for inserts with <see cref="OnDuplicateAction.Overwrite" />.
+    /// </param>
     /// <returns>An instance of <see cref="IMongoWriter{T}" /> appropriate for the configuration.</returns>
     public static IMongoWriter<T> CreateFromConfiguration<T>(
         MongoConfiguration configuration,

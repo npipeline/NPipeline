@@ -88,8 +88,9 @@ public class WriteCustomersPipeline : IPipelineDefinition
 }
 ```
 
-> **Important:** `UpsertKeyFields` takes the names of document fields, not of .NET properties. If a document contains none of the key fields, the sink has nothing
-> to match on, and each write can replace an unrelated document.
+> **Important:** `UpsertKeyFields` takes the names of top-level document fields, not of .NET properties. For example, the default mapper writes an `Id` property to
+> the `id` field unless you map it to `_id`. If a document lacks any of the key fields, or if they're all null, the sink throws a `MongoWriteException` and writes
+> nothing from that batch. If you set `ContinueOnError`, the sink instead passes the error to `DocumentErrorHandler` and skips that document.
 
 ### Watching MongoDB Changes with Change Streams
 
@@ -145,7 +146,7 @@ If you leave out `mapper`, the node maps the changed document itself to your typ
 - **Change Stream Source Node** - Monitor collection changes in real-time for CDC (Change Data Capture) scenarios
 - **Sink Node** - Write documents to MongoDB collections with multiple strategies
 - **Write Strategies** - InsertMany or BulkWrite for inserts, Upsert for idempotent updates
-- **Duplicate Key Handling** - Fail on a key conflict, or ignore the duplicate
+- **Duplicate Key Handling** - Fail on a key conflict, ignore the duplicate, or overwrite the existing document
 - **Custom Mapping** - Custom mappers for complex transformations between BSON and .NET types
 - **Batch Operations** - Configurable batch sizes for optimal throughput
 - **Filter & Projection** - Native MongoDB filter and projection support
@@ -161,41 +162,54 @@ The `MongoConfiguration` class provides configuration options:
 
 | Property                | Type                  | Default    | Description                                     |
 |-------------------------|-----------------------|------------|-------------------------------------------------|
-| `ConnectionString`      | `string`              | `""`       | Not used by the nodes. Pass the connection string or client to the node's constructor |
+| `ConnectionString`      | `string`              | `""`       | Obsolete. Has no effect. Pass the connection string or client to the node's constructor |
 | `DatabaseName`          | `string`              | *required* | MongoDB database name                           |
 | `CollectionName`        | `string`              | *required* | MongoDB collection name                         |
 | `BatchSize`             | `int`                 | 1000       | Batch size for reading documents                |
 | `NoCursorTimeout`       | `bool`                | false      | Disable cursor timeout for long-running queries |
-| `ReadPreference`        | `ReadPreferenceMode?` | null       | Read preference mode (Primary, Secondary, etc.). See the note after this table |
-| `CommandTimeoutSeconds` | `int`                 | 30         | Command timeout in seconds. See the note after this table |
-| `StreamResults`         | `bool`                | true       | Has no effect. The source always streams        |
+| `ReadPreference`        | `ReadPreferenceMode?` | null       | Read preference mode for the source's queries (Primary, Secondary, etc.). See [Client settings](#client-settings) |
+| `CommandTimeoutSeconds` | `int`                 | 30         | Client timeout in seconds. See [Client settings](#client-settings) |
+| `StreamResults`         | `bool`                | true       | Obsolete. Has no effect. The source always streams |
 | `WriteStrategy`         | `MongoWriteStrategy`  | BulkWrite  | Write strategy (InsertMany, Upsert, BulkWrite)  |
 | `WriteBatchSize`        | `int`                 | 1000       | Batch size for write operations                 |
 | `OrderedWrites`         | `bool`                | false      | Execute writes in order                         |
 | `OnDuplicate`           | `OnDuplicateAction`   | Fail       | Action on duplicate key. See [OnDuplicateAction](#onduplicateaction) |
-| `UpsertKeyFields`       | `string[]`            | `["_id"]`  | Document fields that identify a document for upserts |
+| `UpsertKeyFields`       | `string[]`            | `["_id"]`  | Top-level document fields that identify the document to replace, for upserts and for `OnDuplicate = Overwrite` |
 | `Resilience`            | `Resilience`          | `MongoConnectorResilience.Default` | How the sink retries a batch. See [Resilience](#resilience) |
 
-`ReadPreference` and `CommandTimeoutSeconds` are settings of the MongoDB client, so they apply only to the clients in the shared connection pool. Set them in
-`MongoConnectorOptions.DefaultConfiguration` when you call `AddMongoConnector`. For a node that you create with a connection string, set the equivalent options in
-the connection string.
+### Client settings
+
+`ReadPreference` applies to every `MongoSourceNode<T>`, and takes precedence over the read preference of the node's client or connection string. It doesn't affect sinks,
+because MongoDB sends writes to the primary.
+
+`CommandTimeoutSeconds` limits how long the client takes to select a server, to connect, and to complete each network read or write. A timeout belongs to the
+client, so where you set it depends on how the node gets its client:
+
+- **Connection string or storage URI** - Set it in the node's configuration. It then takes precedence over the timeouts in the connection string. If you don't set
+  it, the node uses the timeouts in the connection string, or the driver's defaults, which don't limit how long a write takes.
+- **Shared connection pool** - Set it in `MongoConnectorOptions.DefaultConfiguration` when you call `AddMongoConnector`. The pool always applies it, including the
+  default of 30 seconds, so it replaces any timeouts in the connection string.
+- **Your own `IMongoClient`** - Set the timeouts on that client. The node doesn't change them.
 
 ### MongoWriteStrategy
 
 The `MongoWriteStrategy` enum specifies the write operation mode:
 
 - **InsertMany** - Uses `insertMany()` for new documents. `OnDuplicate` decides what happens to duplicates
-- **Upsert** - Uses `replaceOne()` with upsert enabled (idempotent, updates existing documents)
+- **Upsert** - Uses `replaceOne()` with upsert enabled (idempotent, updates existing documents). `OnDuplicate` has no effect
 - **BulkWrite** - Uses `bulkWrite()` for new documents (default). `OnDuplicate` decides what happens to duplicates
 
 ### OnDuplicateAction
 
-The `OnDuplicateAction` enum specifies handling for duplicate key conflicts:
+The `OnDuplicateAction` enum specifies how the InsertMany and BulkWrite strategies handle duplicate key conflicts:
 
 - **Fail** - Throw an exception (default)
-- **Ignore** - Keep the existing document and skip the duplicate. Use it with `OrderedWrites = false` (the default): an ordered write stops at the first
-  duplicate, so the sink also skips the rest of the batch
-- **Overwrite** - Has the same effect as `Fail`. To replace existing documents, set `WriteStrategy` to `Upsert`
+- **Ignore** - Keep the existing document, skip the duplicate, and write the rest of the batch. Any other write error in the batch, such as a document that fails
+  schema validation, still throws an exception. With `OrderedWrites = true`, each duplicate costs an extra round trip to the server, so if you expect many
+  duplicates, keep the default of `false`
+- **Overwrite** - Replace the whole existing document, or insert the document if there isn't one. The sink finds the existing document by `UpsertKeyFields`, as the
+  Upsert strategy does, so every document must contain those fields. A conflict on any other unique index throws an exception. To match on something else, pass an
+  `upsertFilterBuilder` to the sink
 
 ## Resilience
 
@@ -217,8 +231,8 @@ A retried write never duplicates documents. The sink maps each batch once and gi
 before the first attempt, so each attempt sends the same documents. If an earlier attempt was applied but its reply
 was lost, the retry finds those documents already there: with `OnDuplicate = Ignore` they are skipped, and with
 `OnDuplicate = Fail` the sink reports a duplicate key instead of writing them twice. A bulk write that reported write
-errors, which means part of it may already be applied, is never retried. Upserts replace by key, so a retry of an
-upsert is harmless.
+errors, which means part of it may already be applied, is never retried. Upserts and `OnDuplicate = Overwrite` replace
+by key, so a retry of either is harmless.
 
 **Change stream.** `MongoChangeStreamConfiguration.Resilience` defaults to `MongoConnectorResilience.ChangeStream`: up
 to four attempts to open the stream, with backoff from 2 seconds up to 30 seconds. Only the open is retried. Once the

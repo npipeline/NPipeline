@@ -36,4 +36,62 @@ internal static class MongoWriteModels
 
         return document;
     }
+
+    /// <summary>
+    ///     Builds the model that writes a new document: an insert or, with <see cref="OnDuplicateAction.Overwrite" />, a
+    ///     replace that inserts when nothing matches.
+    /// </summary>
+    /// <param name="item">The item being written.</param>
+    /// <param name="document">The document the item was mapped to.</param>
+    /// <param name="configuration">The MongoDB configuration.</param>
+    /// <param name="overwriteFilterBuilder">Builds what to replace when overwriting. Null matches on the key fields.</param>
+    public static WriteModel<BsonDocument> ForInsert<T>(
+        T item,
+        BsonDocument document,
+        MongoConfiguration configuration,
+        Func<T, FilterDefinition<BsonDocument>>? overwriteFilterBuilder) =>
+        configuration.OnDuplicate == OnDuplicateAction.Overwrite
+            ? ForUpsert(document, overwriteFilterBuilder?.Invoke(item) ?? KeyFilter(document, configuration.UpsertKeyFields))
+            : new InsertOneModel<BsonDocument>(WithId(document));
+
+    /// <summary>Builds the model that replaces the document the filter matches, or inserts the document if none does.</summary>
+    public static WriteModel<BsonDocument> ForUpsert(BsonDocument document, FilterDefinition<BsonDocument> filter) =>
+        new ReplaceOneModel<BsonDocument>(filter, document) { IsUpsert = true };
+
+    /// <summary>
+    ///     Builds the filter that finds the stored version of a document by its key fields. Every key field must be
+    ///     present, and at least one must have a value: matching on less would replace an unrelated document.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The document has no usable key, or there are no key fields.</exception>
+    public static FilterDefinition<BsonDocument> KeyFilter(BsonDocument document, string[] keyFields)
+    {
+        if (keyFields.Length == 0)
+            throw new InvalidOperationException("UpsertKeyFields is empty, so there is nothing to match the document on.");
+
+        var filters = new List<FilterDefinition<BsonDocument>>(keyFields.Length);
+        var hasValue = false;
+
+        foreach (var keyField in keyFields)
+        {
+            if (!document.TryGetValue(keyField, out var value))
+            {
+                throw new InvalidOperationException(
+                    $"The document has no top-level field '{keyField}', which UpsertKeyFields lists. UpsertKeyFields takes " +
+                    $"document field names, which are case-sensitive, not .NET property names. " +
+                    $"The document's fields are: {string.Join(", ", document.Names)}.");
+            }
+
+            hasValue |= !value.IsBsonNull;
+            filters.Add(Builders<BsonDocument>.Filter.Eq(keyField, value));
+        }
+
+        // Equality with null also matches documents that don't have the field at all.
+        if (!hasValue)
+        {
+            throw new InvalidOperationException(
+                $"The document's UpsertKeyFields ({string.Join(", ", keyFields)}) are all null, so they don't identify a document.");
+        }
+
+        return Builders<BsonDocument>.Filter.And(filters);
+    }
 }

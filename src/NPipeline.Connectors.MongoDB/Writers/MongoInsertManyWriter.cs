@@ -8,7 +8,8 @@ namespace NPipeline.Connectors.MongoDB.Writers;
 
 /// <summary>
 ///     Writer that uses InsertMany for batch inserts.
-///     Fastest for new documents but fails on duplicate keys unless configured to ignore.
+///     Fastest for new documents. <see cref="MongoConfiguration.OnDuplicate" /> decides what happens to duplicates; with
+///     <see cref="OnDuplicateAction.Overwrite" /> it sends replacements through BulkWrite instead.
 /// </summary>
 /// <typeparam name="T">The type of objects to write.</typeparam>
 public class MongoInsertManyWriter<T> : IMongoWriter<T>, IPreparedMongoWriter<T>
@@ -23,6 +24,12 @@ public class MongoInsertManyWriter<T> : IMongoWriter<T>, IPreparedMongoWriter<T>
     {
         _documentMapper = documentMapper;
     }
+
+    /// <summary>
+    ///     Gets what an item replaces with <see cref="OnDuplicateAction.Overwrite" />. Null matches on
+    ///     <see cref="MongoConfiguration.UpsertKeyFields" />.
+    /// </summary>
+    internal Func<T, FilterDefinition<BsonDocument>>? OverwriteFilterBuilder { get; init; }
 
     /// <summary>
     ///     Writes a batch of documents to MongoDB using InsertMany.
@@ -69,7 +76,7 @@ public class MongoInsertManyWriter<T> : IMongoWriter<T>, IPreparedMongoWriter<T>
         {
             try
             {
-                models.Add(new InsertOneModel<BsonDocument>(MongoWriteModels.WithId(mapper(item))));
+                models.Add(MongoWriteModels.ForInsert(item, mapper(item), configuration, OverwriteFilterBuilder));
             }
             catch (Exception ex)
             {
@@ -90,69 +97,54 @@ public class MongoInsertManyWriter<T> : IMongoWriter<T>, IPreparedMongoWriter<T>
         return models;
     }
 
-    private static async Task SendAsync(
+    private static Task SendAsync(
+        IMongoCollection<BsonDocument> collection,
+        IReadOnlyList<WriteModel<BsonDocument>> models,
+        MongoConfiguration configuration,
+        CancellationToken cancellationToken) =>
+        MongoBatchSender.SendAsync(
+            models,
+            configuration,
+            batch => InsertAsync(collection, batch, configuration, cancellationToken),
+            (exception, writtenCount) => CreateException(exception, configuration, models.Count, writtenCount));
+
+    private static async Task<long> InsertAsync(
         IMongoCollection<BsonDocument> collection,
         IReadOnlyList<WriteModel<BsonDocument>> models,
         MongoConfiguration configuration,
         CancellationToken cancellationToken)
     {
+        // Overwriting needs replace models, which only a bulk write can send.
+        if (configuration.OnDuplicate == OnDuplicateAction.Overwrite)
+        {
+            return MongoBatchSender.CountWritten(await collection.BulkWriteAsync(
+                models, new BulkWriteOptions { IsOrdered = configuration.OrderedWrites }, cancellationToken).ConfigureAwait(false));
+        }
+
         var documents = models.Select(static m => ((InsertOneModel<BsonDocument>)m).Document).ToList();
 
-        var options = new InsertManyOptions
-        {
-            IsOrdered = configuration.OrderedWrites,
-        };
+        await collection.InsertManyAsync(
+            documents, new InsertManyOptions { IsOrdered = configuration.OrderedWrites }, cancellationToken).ConfigureAwait(false);
 
-        try
-        {
-            await collection.InsertManyAsync(documents, options, cancellationToken).ConfigureAwait(false);
-        }
-        catch (MongoBulkWriteException<BsonDocument> ex)
-        {
-            HandleBulkWriteException(ex, configuration, documents.Count);
-        }
+        return documents.Count;
     }
 
-    private static void HandleBulkWriteException(
+    private static OurMongoWriteException CreateException(
         MongoBulkWriteException<BsonDocument> exception,
         MongoConfiguration configuration,
-        int batchCount)
+        int batchCount,
+        int writtenCount)
     {
-        // Check for duplicate key errors
-        var hasDuplicateKeyError = exception.WriteErrors?.Any(e => e.Category == ServerErrorCategory.DuplicateKey) == true;
+        var error = MongoBatchSender.FirstReportedError(exception, configuration);
 
-        if (hasDuplicateKeyError)
+        var message = error?.Category == ServerErrorCategory.DuplicateKey
+            ? $"Duplicate key error during insert to {configuration.CollectionName}"
+            : $"Bulk write error during insert to {configuration.CollectionName}: {exception.Message}";
+
+        return new OurMongoWriteException(message, configuration.CollectionName, batchCount, exception)
         {
-            switch (configuration.OnDuplicate)
-            {
-                case OnDuplicateAction.Ignore:
-                    // Swallow the exception - duplicates are ignored
-                    return;
-
-                case OnDuplicateAction.Fail:
-                default:
-                    throw new OurMongoWriteException(
-                        $"Duplicate key error during insert to {configuration.CollectionName}",
-                        configuration.CollectionName,
-                        batchCount,
-                        exception)
-                    {
-                        WriteErrorCode = exception.WriteErrors?.Count > 0
-                            ? exception.WriteErrors[0].Code
-                            : null,
-                        SuccessfullyWrittenCount = (int)(exception.Result?.InsertedCount ?? 0),
-                    };
-            }
-        }
-
-        // Re-throw for non-duplicate errors
-        throw new OurMongoWriteException(
-            $"Bulk write error during insert to {configuration.CollectionName}: {exception.Message}",
-            configuration.CollectionName,
-            batchCount,
-            exception)
-        {
-            SuccessfullyWrittenCount = (int)(exception.Result?.InsertedCount ?? 0),
+            SuccessfullyWrittenCount = writtenCount,
+            WriteErrorCode = error?.Code,
         };
     }
 }

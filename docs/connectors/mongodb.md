@@ -52,22 +52,23 @@ public MongoSourceNode(
     IDatabaseConnectionProvider? connectionProvider = null)
 ```
 
-The storage URI constructor opens the connection through an `IDatabaseConnectionProvider` (in `NPipeline.Connectors.Database`),
-defaulting to `MongoDatabaseConnectionProvider` when `connectionProvider` is omitted, and fills in `configuration`'s host,
-database and credentials from the URI where they aren't already set.
+The storage URI constructor gets the connection string from an `IDatabaseConnectionProvider` (in `NPipeline.Connectors.Database`),
+defaulting to `MongoDatabaseConnectionProvider` when `connectionProvider` is omitted. It fills in `DatabaseName` and
+`CollectionName` in `configuration` from the URI where they aren't already set.
 
 ### Example
 
 ```csharp
+var connectionString = "mongodb://localhost:27017";
+
 var config = new MongoConfiguration
 {
-    ConnectionString = "mongodb://localhost:27017",
     DatabaseName = "orders",
     CollectionName = "pending"
 };
 
 var source = new MongoSourceNode<Order>(
-    config.ConnectionString,
+    connectionString,
     config,
     filter: Builders<BsonDocument>.Filter.Eq("status", "pending"),
     sort: Builders<BsonDocument>.Sort.Descending("created_at"));
@@ -79,17 +80,18 @@ Listens to real-time changes on a collection (requires a MongoDB replica set).
 
 ```csharp
 var changeSource = new MongoChangeStreamSourceNode<Order>(
-    config.ConnectionString,
-    config,
-    operationTypes: new[] { ChangeStreamOperationType.Insert, ChangeStreamOperationType.Update });
+    connectionString,
+    databaseName: "orders",
+    collectionName: "pending",
+    operationTypes: [MongoChangeStreamOperationType.Insert, MongoChangeStreamOperationType.Update]);
 ```
 
 ## Sink Node - `MongoSinkNode<T>`
 
 | Strategy | Description | Best For |
 |----------|-------------|----------|
-| `InsertMany` | Batch `InsertMany` | Append-only |
-| `BulkWrite` (default) | Mixed `BulkWrite` operations | Most workloads |
+| `InsertMany` | Inserts with `InsertMany` | Append-only |
+| `BulkWrite` (default) | Inserts with `BulkWrite` | Most workloads |
 | `Upsert` | `ReplaceOne` with upsert | Idempotent writes |
 
 ### Constructors
@@ -108,45 +110,97 @@ public MongoSinkNode(
     MongoConfiguration configuration,
     Func<T, BsonDocument>? documentMapper = null,
     Func<T, FilterDefinition<BsonDocument>>? upsertFilterBuilder = null)
+
+// Storage URI
+public MongoSinkNode(
+    StorageUri uri,
+    MongoConfiguration configuration,
+    Func<T, BsonDocument>? documentMapper = null,
+    Func<T, FilterDefinition<BsonDocument>>? upsertFilterBuilder = null,
+    IDatabaseConnectionProvider? connectionProvider = null)
 ```
 
 ### Example: Upsert
 
+This sink replaces the document that has the same `orderId`, or inserts the order if there isn't one:
+
 ```csharp
 var config = new MongoConfiguration
 {
-    ConnectionString = "mongodb://localhost:27017",
     DatabaseName = "orders",
     CollectionName = "processed",
     WriteStrategy = MongoWriteStrategy.Upsert,
-    UseUpsert = true,
-    UpsertKeyFields = new[] { "orderId" }
+    UpsertKeyFields = ["orderId"]
 };
 
+var sink = new MongoSinkNode<ProcessedOrder>(connectionString, config);
+```
+
+`UpsertKeyFields` takes the names of top-level document fields, not of .NET properties. The default mapper writes an
+`OrderId` property to the `orderId` field. If a document lacks any of the key fields, or if they're all null, the sink
+throws a `MongoWriteException` and writes nothing from that batch. If you set `ContinueOnError`, the sink instead passes
+the error to `DocumentErrorHandler` and skips that document.
+
+To build the filter yourself, pass an `upsertFilterBuilder`. The sink then ignores `UpsertKeyFields`:
+
+```csharp
 var sink = new MongoSinkNode<ProcessedOrder>(
-    config.ConnectionString,
+    connectionString,
     config,
     upsertFilterBuilder: item =>
         Builders<BsonDocument>.Filter.Eq("orderId", item.OrderId));
 ```
 
+### Duplicate keys
+
+`OnDuplicate` decides what the `InsertMany` and `BulkWrite` strategies do with a document whose key already exists. The
+`Upsert` strategy doesn't use it.
+
+| Action | Behavior |
+|--------|----------|
+| `Fail` (default) | Throws a `MongoWriteException`. |
+| `Ignore` | Keeps the existing document, skips the duplicate, and writes the rest of the batch. Any other write error in the batch still throws. |
+| `Overwrite` | Replaces the whole existing document, or inserts the document if there isn't one. |
+
+- With `Ignore` and `OrderedWrites = true`, each duplicate costs an extra round trip to the server. If you expect many
+  duplicates, keep the default of `false`.
+- `Overwrite` finds the existing document by `UpsertKeyFields`, or by the `upsertFilterBuilder` if you pass one. Every
+  document must contain the key fields, as for an upsert. A conflict on any other unique index throws.
+
 ## Configuration
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
-| `ConnectionString` | `string` | `""` | MongoDB connection string |
+| `ConnectionString` | `string` | `""` | Obsolete. Has no effect. Pass the connection string or client to the node's constructor |
 | `DatabaseName` | `string` | `""` | Database name (required) |
 | `CollectionName` | `string` | `""` | Collection name (required) |
 | `BatchSize` | `int` | `1000` | Read batch (cursor) size |
 | `NoCursorTimeout` | `bool` | `false` | Disable cursor timeout for long reads |
-| `ReadPreference` | `ReadPreferenceMode?` | `null` | Read preference (Primary, Secondary, etc.) |
+| `ReadPreference` | `ReadPreferenceMode?` | `null` | Read preference for the source's queries (Primary, Secondary, etc.). See [Client settings](#client-settings) |
+| `CommandTimeoutSeconds` | `int` | `30` | Client timeout in seconds. See [Client settings](#client-settings) |
+| `StreamResults` | `bool` | `true` | Obsolete. Has no effect. The source always streams |
 | `WriteStrategy` | `MongoWriteStrategy` | `BulkWrite` | `InsertMany`, `BulkWrite`, or `Upsert` |
-| `WriteBatchSize` | `int` | - | Write batch size |
-| `UseUpsert` | `bool` | `false` | Enable upsert semantics |
-| `UpsertKeyFields` | `string[]` | `[]` | Key fields for upsert matching |
-| `OnDuplicate` | `OnDuplicateAction` | `Ignore` | `Ignore`, `Overwrite`, or `Fail` |
+| `WriteBatchSize` | `int` | `1000` | Write batch size |
+| `OrderedWrites` | `bool` | `false` | Execute writes in order |
+| `UpsertKeyFields` | `string[]` | `["_id"]` | Top-level document fields that identify the document to replace |
+| `OnDuplicate` | `OnDuplicateAction` | `Fail` | `Fail`, `Ignore`, or `Overwrite`. See [Duplicate keys](#duplicate-keys) |
 | `Resilience` | `Resilience` | `MongoConnectorResilience.Default` | How the sink retries a batch. See [Resilience](#resilience) |
-| `ContinueOnError` | `bool` | `false` | Continue on errors |
+| `ContinueOnError` | `bool` | `false` | Skip a document that can't be prepared for writing, and pass the error to `DocumentErrorHandler` |
+
+### Client settings
+
+`ReadPreference` applies to every `MongoSourceNode<T>`, and takes precedence over the read preference of the node's client or
+connection string. It doesn't affect sinks, because MongoDB sends writes to the primary.
+
+`CommandTimeoutSeconds` limits how long the client takes to select a server, to connect, and to complete each network
+read or write. A timeout belongs to the client, so where you set it depends on how the node gets its client:
+
+- **Connection string or storage URI** - Set it in the node's configuration. It then takes precedence over the timeouts
+  in the connection string. If you don't set it, the node uses the timeouts in the connection string, or the driver's
+  defaults, which don't limit how long a write takes.
+- **Shared connection pool** - Set it in `MongoConnectorOptions.DefaultConfiguration` when you call `AddMongoConnector`.
+  The pool always applies it, including the default of 30 seconds, so it replaces any timeouts in the connection string.
+- **Your own `IMongoClient`** - Set the timeouts on that client. The node doesn't change them.
 
 ## Resilience
 
@@ -168,8 +222,8 @@ A retried write never duplicates documents. The sink maps each batch once and gi
 before the first attempt, so each attempt sends the same documents. If an earlier attempt was applied but its reply
 was lost, the retry finds those documents already there: with `OnDuplicate = Ignore` they are skipped, and with
 `OnDuplicate = Fail` the sink reports a duplicate key instead of writing them twice. A bulk write that reported write
-errors, which means part of it may already be applied, is never retried. Upserts replace by key, so a retry of an
-upsert is harmless.
+errors, which means part of it may already be applied, is never retried. Upserts and `OnDuplicate = Overwrite` replace
+by key, so a retry of either is harmless.
 
 **Change stream.** `MongoChangeStreamConfiguration.Resilience` defaults to `MongoConnectorResilience.ChangeStream`: up
 to four attempts to open the stream, with backoff from 2 seconds up to 30 seconds. Only the open is retried. Once the
@@ -200,11 +254,9 @@ handles what they can't: outages longer than one immediate retry, with backoff i
 services.AddMongoConnector(options =>
 {
     options.DefaultConnectionString = "mongodb://localhost:27017";
-    options.DefaultConfiguration = new MongoConfiguration
-    {
-        DatabaseName = "myapp",
-        WriteStrategy = MongoWriteStrategy.BulkWrite
-    };
+
+    // Settings for the pool's clients. Nodes don't inherit the rest of this configuration.
+    options.DefaultConfiguration = new MongoConfiguration { CommandTimeoutSeconds = 60 };
 });
 
 services.AddMongoConnection("analytics", "mongodb://analytics-cluster:27017");
@@ -214,10 +266,10 @@ services.AddMongoConnection("analytics", "mongodb://analytics-cluster:27017");
 
 ### `[MongoCollection]`
 
-Specifies the collection name and database for a type:
+Records the collection name for a type. The nodes don't read it, so you still need to set `CollectionName`:
 
 ```csharp
-[MongoCollection("orders", Database = "sales")]
+[MongoCollection("orders")]
 public class Order { ... }
 ```
 
@@ -234,6 +286,9 @@ public class Customer
     [MongoField("first_name")]
     public string FirstName { get; set; } = "";
 
+    [MongoField("last_name")]
+    public string LastName { get; set; } = "";
+
     [IgnoreColumn]
     public string FullName => $"{FirstName} {LastName}";
 }
@@ -244,11 +299,13 @@ public class Customer
 For complete control over mapping:
 
 ```csharp
-var source = new MongoSourceNode<Order>(config.ConnectionString, config,
-    customMapper: row => new Order(
-        row.Get<string>("_id"),
-        row.Get<string>("customer"),
-        row.Get<decimal>("amount")));
+var source = new MongoSourceNode<Order>(connectionString, config,
+    customMapper: row => new Order
+    {
+        Id = row.Get<string>("_id"),
+        Customer = row.Get<string>("customer"),
+        Amount = row.Get<decimal>("amount")
+    });
 ```
 
 ## Performance
@@ -266,30 +323,31 @@ var source = new MongoSourceNode<Order>(config.ConnectionString, config,
 | Strategy | Throughput | Latency | Best For |
 |----------|-----------|---------|----------|
 | `InsertMany` | High | Low | Append-only workloads |
-| `BulkWrite` | High | Medium | Mixed insert/update/delete |
+| `BulkWrite` | High | Low | General-purpose inserts |
 | `Upsert` | Medium | Medium | Idempotent writes |
 
 ### Best Practices
 
-1. **Use `BulkWrite`** as the default - handles mixed operations efficiently
+1. **Use `BulkWrite`** as the default for inserts
 2. **Use `Upsert`** for idempotent pipelines with natural keys
 3. **Set `NoCursorTimeout = true`** for long-running reads
 4. **Use `ReadPreference.Secondary`** to offload reads from the primary
-5. **Index `UpsertKeyFields`** columns for efficient conflict detection
+5. **Create a unique index on `UpsertKeyFields`** (other than `_id`) - without an index, every upsert scans the collection
 6. **Use `IMongoClient` via DI** - the driver manages connection pooling internally
 
 ## Testing with Testcontainers
 
 ```csharp
-var container = new MongoDbBuilder().Build();
+var container = new MongoDbBuilder("mongo:8").Build();
 await container.StartAsync();
 
 var config = new MongoConfiguration
 {
-    ConnectionString = container.GetConnectionString(),
     DatabaseName = "test",
     CollectionName = "orders"
 };
+
+var source = new MongoSourceNode<Order>(container.GetConnectionString(), config);
 ```
 
 ## Next Steps

@@ -2,6 +2,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using NPipeline.Connectors.Database;
 using NPipeline.Connectors.MongoDB.Configuration;
+using NPipeline.Connectors.MongoDB.Connection;
 using NPipeline.Connectors.MongoDB.Writers;
 using NPipeline.DataFlow;
 using NPipeline.Nodes;
@@ -35,7 +36,10 @@ public class MongoSinkNode<T> : SinkNode<T>, IAsyncDisposable
     /// <param name="connectionString">The MongoDB connection string.</param>
     /// <param name="configuration">The MongoDB configuration.</param>
     /// <param name="documentMapper">Optional custom document mapper function.</param>
-    /// <param name="upsertFilterBuilder">Optional custom filter builder for upsert operations.</param>
+    /// <param name="upsertFilterBuilder">
+    ///     Optional custom filter builder for upserts, and for inserts with <see cref="OnDuplicateAction.Overwrite" />.
+    ///     It replaces matching on <see cref="MongoConfiguration.UpsertKeyFields" />.
+    /// </param>
     public MongoSinkNode(
         string connectionString,
         MongoConfiguration configuration,
@@ -55,7 +59,10 @@ public class MongoSinkNode<T> : SinkNode<T>, IAsyncDisposable
     /// <param name="client">The MongoDB client.</param>
     /// <param name="configuration">The MongoDB configuration.</param>
     /// <param name="documentMapper">Optional custom document mapper function.</param>
-    /// <param name="upsertFilterBuilder">Optional custom filter builder for upsert operations.</param>
+    /// <param name="upsertFilterBuilder">
+    ///     Optional custom filter builder for upserts, and for inserts with <see cref="OnDuplicateAction.Overwrite" />.
+    ///     It replaces matching on <see cref="MongoConfiguration.UpsertKeyFields" />.
+    /// </param>
     public MongoSinkNode(
         IMongoClient client,
         MongoConfiguration configuration,
@@ -75,7 +82,10 @@ public class MongoSinkNode<T> : SinkNode<T>, IAsyncDisposable
     /// <param name="uri">The storage URI.</param>
     /// <param name="configuration">The MongoDB configuration.</param>
     /// <param name="documentMapper">Optional custom document mapper function.</param>
-    /// <param name="upsertFilterBuilder">Optional custom filter builder for upsert operations.</param>
+    /// <param name="upsertFilterBuilder">
+    ///     Optional custom filter builder for upserts, and for inserts with <see cref="OnDuplicateAction.Overwrite" />.
+    ///     It replaces matching on <see cref="MongoConfiguration.UpsertKeyFields" />.
+    /// </param>
     /// <param name="connectionProvider">The connection provider used to open the connection. Defaults to the MongoDB provider.</param>
     public MongoSinkNode(
         StorageUri uri,
@@ -167,14 +177,14 @@ public class MongoSinkNode<T> : SinkNode<T>, IAsyncDisposable
 
         if (!string.IsNullOrEmpty(_connectionString))
         {
-            _ownedClient = new MongoClient(_connectionString);
+            _ownedClient = new MongoClient(MongoConnectionFactory.CreateNodeSettings(_connectionString, _configuration));
             return _ownedClient;
         }
 
         if (_connectionProvider != null && _storageUri != null)
         {
             var connectionString = _connectionProvider.GetConnectionString(_storageUri);
-            _ownedClient = new MongoClient(connectionString);
+            _ownedClient = new MongoClient(MongoConnectionFactory.CreateNodeSettings(connectionString, _configuration));
             return _ownedClient;
         }
 

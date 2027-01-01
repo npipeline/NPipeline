@@ -5,6 +5,7 @@ using NPipeline.Connectors.Checkpointing;
 using NPipeline.Connectors.Configuration;
 using NPipeline.Connectors.Database;
 using NPipeline.Connectors.MongoDB.Configuration;
+using NPipeline.Connectors.MongoDB.Connection;
 using NPipeline.Connectors.MongoDB.Exceptions;
 using NPipeline.Connectors.MongoDB.Mapping;
 using NPipeline.DataFlow;
@@ -185,14 +186,14 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
 
         if (!string.IsNullOrEmpty(_connectionString))
         {
-            _ownedClient = new MongoClient(_connectionString);
+            _ownedClient = new MongoClient(MongoConnectionFactory.CreateNodeSettings(_connectionString, _configuration));
             return _ownedClient;
         }
 
         if (_connectionProvider != null && _storageUri != null)
         {
             var connectionString = _connectionProvider.GetConnectionString(_storageUri);
-            _ownedClient = new MongoClient(connectionString);
+            _ownedClient = new MongoClient(MongoConnectionFactory.CreateNodeSettings(connectionString, _configuration));
             return _ownedClient;
         }
 
@@ -246,6 +247,9 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
         var client = GetClient();
         var database = client.GetDatabase(_configuration.DatabaseName);
         var collection = database.GetCollection<BsonDocument>(_configuration.CollectionName);
+
+        if (_configuration.ReadPreference.HasValue)
+            collection = collection.WithReadPreference(MongoConnectionFactory.ToReadPreference(_configuration.ReadPreference.Value));
 
         var options = new FindOptions<BsonDocument>
         {

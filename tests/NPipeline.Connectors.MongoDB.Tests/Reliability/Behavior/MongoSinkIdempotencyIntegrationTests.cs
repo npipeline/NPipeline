@@ -42,7 +42,21 @@ public sealed class MongoSinkIdempotencyIntegrationTests(MongoTestContainerFixtu
         count.Should().Be(5);
     }
 
-    private async Task<(long Count, Exception? Error)> WriteWithLostFirstReplyAsync(MongoWriteStrategy strategy, OnDuplicateAction onDuplicate)
+    [Theory]
+    [InlineData(MongoWriteStrategy.BulkWrite)]
+    [InlineData(MongoWriteStrategy.InsertMany)]
+    public async Task OrderedRetryAfterAPartlyAppliedBatch_WritesTheRest(MongoWriteStrategy strategy)
+    {
+        // The first attempt writes two documents before the connection drops. The retry meets those two first, and must
+        // carry on past them.
+        var (count, error) = await WriteWithLostFirstReplyAsync(strategy, OnDuplicateAction.Ignore, ordered: true, appliedByFirstAttempt: 2);
+
+        error.Should().BeNull();
+        count.Should().Be(5);
+    }
+
+    private async Task<(long Count, Exception? Error)> WriteWithLostFirstReplyAsync(
+        MongoWriteStrategy strategy, OnDuplicateAction onDuplicate, bool ordered = false, int appliedByFirstAttempt = int.MaxValue)
     {
         using var realClient = new MongoClient(fixture.ConnectionString);
         var collectionName = $"col_{Guid.NewGuid():N}";
@@ -51,12 +65,16 @@ public sealed class MongoSinkIdempotencyIntegrationTests(MongoTestContainerFixtu
         var lost = false;
         var collection = A.Fake<IMongoCollection<BsonDocument>>(o => o.Wrapping(real));
 
+        int Applied() => lost
+            ? int.MaxValue
+            : appliedByFirstAttempt;
+
         // The first attempt reaches the server and is applied; then the connection drops before the reply arrives.
         A.CallTo(() => collection.BulkWriteAsync(A<IEnumerable<WriteModel<BsonDocument>>>._, A<BulkWriteOptions>._, A<CancellationToken>._))
             .ReturnsLazily(async call =>
             {
                 var result = await real.BulkWriteAsync(
-                    call.GetArgument<IEnumerable<WriteModel<BsonDocument>>>(0)!,
+                    call.GetArgument<IEnumerable<WriteModel<BsonDocument>>>(0)!.Take(Applied()),
                     call.GetArgument<BulkWriteOptions>(1),
                     call.GetArgument<CancellationToken>(2));
 
@@ -69,7 +87,7 @@ public sealed class MongoSinkIdempotencyIntegrationTests(MongoTestContainerFixtu
             .ReturnsLazily(async call =>
             {
                 await real.InsertManyAsync(
-                    call.GetArgument<IEnumerable<BsonDocument>>(0)!,
+                    call.GetArgument<IEnumerable<BsonDocument>>(0)!.Take(Applied()),
                     call.GetArgument<InsertManyOptions>(1),
                     call.GetArgument<CancellationToken>(2));
 
@@ -88,6 +106,7 @@ public sealed class MongoSinkIdempotencyIntegrationTests(MongoTestContainerFixtu
             CollectionName = collectionName,
             WriteStrategy = strategy,
             OnDuplicate = onDuplicate,
+            OrderedWrites = ordered,
             Resilience = MongoConnectorResilience.Default with { Backoff = Backoff.None },
         };
 

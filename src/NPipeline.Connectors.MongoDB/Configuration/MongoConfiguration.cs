@@ -16,9 +16,10 @@ public class MongoConfiguration
     private const int DefaultCommandTimeoutSeconds = 30;
 
     /// <summary>
-    ///     Gets or sets the MongoDB connection string.
-    ///     Optional when an <see cref="IMongoClient" /> is provided directly.
+    ///     Has no effect: nothing reads it. Pass the connection string to the node's constructor, or set
+    ///     <see cref="DependencyInjection.MongoConnectorOptions.DefaultConnectionString" />.
     /// </summary>
+    [Obsolete("Has no effect. Pass the connection string to the node's constructor, or set MongoConnectorOptions.DefaultConnectionString.")]
     public string ConnectionString { get; set; } = string.Empty;
 
     /// <summary>
@@ -141,21 +142,36 @@ public class MongoConfiguration
     public bool NoCursorTimeout { get; set; }
 
     /// <summary>
-    ///     Gets or sets the read preference for MongoDB queries.
-    ///     Default is null, which uses the server's default.
+    ///     Gets or sets the read preference for the source's queries. Writes always go to the primary.
+    ///     Default is null, which uses the client's read preference.
     /// </summary>
     public ReadPreferenceMode? ReadPreference { get; set; }
 
     /// <summary>
-    ///     Gets or sets the command timeout in seconds.
-    ///     Default is 30 seconds.
+    ///     Gets or sets the client's timeout in seconds for selecting a server, for connecting, and for each network
+    ///     read or write. Default is 30 seconds.
     /// </summary>
-    public int CommandTimeoutSeconds { get; set; } = DefaultCommandTimeoutSeconds;
+    /// <remarks>
+    ///     A timeout belongs to the client, so this applies to the clients the connector creates: those of the shared
+    ///     connection pool, and those of nodes created with a connection string or storage URI. Such a node applies it
+    ///     only if you set it, and otherwise keeps the timeouts of the connection string. A node that is given a client
+    ///     uses that client's timeouts.
+    /// </remarks>
+    public int CommandTimeoutSeconds
+    {
+        get => ExplicitCommandTimeoutSeconds ?? DefaultCommandTimeoutSeconds;
+        set => ExplicitCommandTimeoutSeconds = value;
+    }
 
     /// <summary>
-    ///     Gets or sets whether to stream results when reading.
-    ///     Default is true.
+    ///     Gets <see cref="CommandTimeoutSeconds" /> if it was set, or null if it still has its default.
     /// </summary>
+    internal int? ExplicitCommandTimeoutSeconds { get; private set; }
+
+    /// <summary>
+    ///     Has no effect: the source always streams.
+    /// </summary>
+    [Obsolete("Has no effect. The source always streams.")]
     public bool StreamResults { get; set; } = true;
 
     #endregion
@@ -181,16 +197,21 @@ public class MongoConfiguration
     public bool OrderedWrites { get; set; }
 
     /// <summary>
-    ///     Gets or sets the action to take when a duplicate key is encountered.
-    ///     Default is Fail.
+    ///     Gets or sets the action to take when a duplicate key is encountered by the InsertMany and BulkWrite
+    ///     strategies. Default is Fail. The Upsert strategy doesn't use it.
     /// </summary>
     public OnDuplicateAction OnDuplicate { get; set; } = OnDuplicateAction.Fail;
 
     /// <summary>
-    ///     Gets or sets the key fields to use for upsert operations.
+    ///     Gets or sets the top-level document fields that identify the document to replace.
     ///     Required when <see cref="WriteStrategy" /> is Upsert or <see cref="OnDuplicate" /> is Overwrite.
     ///     Defaults to ["_id"].
     /// </summary>
+    /// <remarks>
+    ///     These are the names of fields in the mapped document, not of .NET properties. Every document must contain all
+    ///     of them, and they can't all be null: the sink fails a document without a usable key, rather than replace an
+    ///     unrelated document.
+    /// </remarks>
     public string[] UpsertKeyFields { get; set; } = ["_id"];
 
     #endregion
@@ -206,8 +227,8 @@ public class MongoConfiguration
     /// <remarks>
     ///     The sink maps each batch once and gives every inserted document an <c>_id</c> before the first attempt, so a
     ///     retry re-sends the same documents: a document an earlier attempt already wrote is reported as a duplicate key
-    ///     (and skipped when <see cref="OnDuplicate" /> is <see cref="OnDuplicateAction.Ignore" />) rather than
-    ///     inserted twice. A bulk write that reported write errors is never retried.
+    ///     (skipped when <see cref="OnDuplicate" /> is <see cref="OnDuplicateAction.Ignore" />, replaced when it is
+    ///     <see cref="OnDuplicateAction.Overwrite" />) rather than inserted twice. A bulk write that reported write errors is never retried.
     /// </remarks>
     public Resilience Resilience { get; set; } = MongoConnectorResilience.Default;
 

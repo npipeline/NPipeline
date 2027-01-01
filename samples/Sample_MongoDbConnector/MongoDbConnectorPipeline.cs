@@ -95,7 +95,6 @@ public sealed class MongoDbConnectorPipeline
         {
             DatabaseName = DatabaseName,
             CollectionName = OrdersCollection,
-            StreamResults = true,
             BatchSize = 100,
         };
 
@@ -138,7 +137,6 @@ public sealed class MongoDbConnectorPipeline
         {
             DatabaseName = DatabaseName,
             CollectionName = OrdersCollection,
-            StreamResults = true,
             BatchSize = 100,
         };
 
@@ -282,7 +280,7 @@ public sealed class MongoDbConnectorPipeline
             CollectionName = ProcessedOrdersCollection,
             WriteStrategy = MongoWriteStrategy.Upsert,
             WriteBatchSize = 100,
-            UpsertKeyFields = new[] { "_id" }, // Use the _id field as the upsert key
+            UpsertKeyFields = new[] { "id" }, // The document field that ProcessedOrder.Id maps to
         };
 
         var sinkNode = new MongoSinkNode<ProcessedOrder>(
