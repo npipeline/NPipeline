@@ -137,13 +137,16 @@ public sealed class {Name}SinkNode(
         IDataStream<{Name}Row> input, PipelineContext context,
         CancellationToken cancellationToken)
     {
-        await foreach (var item in input.WithCancellation(cancellationToken))
+        await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             // Write items - forward cancellationToken to all I/O
         }
     }
 }
 ```
+
+Library code needs `.ConfigureAwait(false)` on every `await`, including `await foreach`. The build doesn't check
+`await foreach`, but a test in `NPipeline.Tests` scans `src` for it.
 
 > **Tip:** The `SinkNodeInputConsumptionAnalyzer` (NP9301) errors if `ConsumeAsync` ignores the `input` parameter.
 

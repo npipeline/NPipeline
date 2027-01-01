@@ -71,7 +71,7 @@ public sealed class CosmosMongoSinkNode<T> : SinkNode<T>
             var sink = adapter.CreateSinkExecutor(client, _configuration, _idSelector);
             var items = new List<T>();
 
-            await foreach (var item in input.WithCancellation(cancellationToken))
+            await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
                 items.Add(item);
             }

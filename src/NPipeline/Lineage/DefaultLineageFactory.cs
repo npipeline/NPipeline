@@ -6,30 +6,31 @@ using NPipeline.Observability.Logging;
 namespace NPipeline.Lineage;
 
 /// <summary>
-///     Default implementation of <see cref="ILineageFactory" /> that creates lineage-related components
-///     using reflection with proper error handling and logging.
+///     Default implementation of <see cref="ILineageFactory" />, which creates lineage sinks with reflection and supplies
+///     loggers to their constructors.
 /// </summary>
 internal sealed class DefaultLineageFactory : ILineageFactory
 {
-    private readonly ILogger _logger;
     private readonly ILoggerFactory _loggerFactory;
 
     /// <summary>
     ///     Initializes a new instance of the <see cref="DefaultLineageFactory" /> class.
     /// </summary>
-    /// <param name="loggerFactory">Optional logger factory for diagnostic logging. Defaults to a no-op logger if not provided.</param>
+    /// <param name="loggerFactory">Supplies the loggers that sink constructors ask for. Defaults to a no-op factory.</param>
     public DefaultLineageFactory(ILoggerFactory? loggerFactory = null)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
-        _logger = _loggerFactory.CreateLogger(nameof(DefaultLineageFactory));
     }
 
     /// <summary>
     ///     Creates an instance of the specified lineage sink type.
     /// </summary>
     /// <param name="sinkType">The type of the lineage sink to create.</param>
-    /// <returns>An instance of <see cref="ILineageSink" />, or null if it cannot be created.</returns>
-    public ILineageSink? CreateLineageSink(Type sinkType) => TryCreateInstance<ILineageSink>(sinkType);
+    /// <returns>The sink.</returns>
+    /// <exception cref="InvalidOperationException">
+    ///     The type is not a lineage sink, has no public constructor this factory can call, or its constructor threw.
+    /// </exception>
+    public ILineageSink? CreateLineageSink(Type sinkType) => CreateSink<ILineageSink>(sinkType);
 
     /// <summary>
     ///     Creates an instance of the specified pipeline lineage sink type (explicit configuration path).
@@ -39,8 +40,11 @@ internal sealed class DefaultLineageFactory : ILineageFactory
     ///     unambiguous request to construct that sink (typically via DI and falling back to ActivatorUtilities).
     /// </remarks>
     /// <param name="sinkType">The type of the pipeline lineage sink to create.</param>
-    /// <returns>An instance of <see cref="IPipelineLineageSink" />, or null if it cannot be created.</returns>
-    public IPipelineLineageSink? CreatePipelineLineageSink(Type sinkType) => TryCreateInstance<IPipelineLineageSink>(sinkType);
+    /// <returns>The sink.</returns>
+    /// <exception cref="InvalidOperationException">
+    ///     The type is not a pipeline lineage sink, has no public constructor this factory can call, or its constructor threw.
+    /// </exception>
+    public IPipelineLineageSink? CreatePipelineLineageSink(Type sinkType) => CreateSink<IPipelineLineageSink>(sinkType);
 
     /// <summary>
     ///     Resolves an optional provider capable of supplying a default pipeline lineage sink (implicit default path).
@@ -79,7 +83,7 @@ internal sealed class DefaultLineageFactory : ILineageFactory
         => null;
 
     /// <summary>
-    ///     Attempts to create an instance of the specified type using reflection.
+    ///     Creates an instance of the specified type using reflection.
     /// </summary>
     /// <remarks>
     ///     Uses the public constructor with the most parameters that can all be supplied: loggers (<see cref="ILoggerFactory" />,
@@ -87,34 +91,31 @@ internal sealed class DefaultLineageFactory : ILineageFactory
     ///     parameter must be optional. A sink such as <c>LoggingPipelineLineageSink</c>, which takes an optional logger, therefore
     ///     logs through the run's logging rather than a null logger.
     /// </remarks>
-    /// <typeparam name="T">The interface type expected.</typeparam>
-    /// <param name="type">The concrete type to instantiate.</param>
-    /// <returns>The created instance or null if creation fails.</returns>
-    private T? TryCreateInstance<T>(Type type) where T : class
+    private TSink CreateSink<TSink>(Type sinkType) where TSink : class
     {
-        if (!typeof(T).IsAssignableFrom(type))
-        {
-            DefaultLineageFactoryLogMessages.LineageSinkCreationFailed(_logger, type?.FullName ?? "null");
-            return null;
-        }
+        ArgumentNullException.ThrowIfNull(sinkType);
+
+        if (!typeof(TSink).IsAssignableFrom(sinkType))
+            throw new InvalidOperationException($"Type '{sinkType.FullName}' does not implement {typeof(TSink).Name}.");
 
         try
         {
-            if (CreateInstance(type) is T instance)
-                return instance;
+            return (TSink?)CreateInstance(sinkType)
+                   ?? throw new InvalidOperationException(
+                       $"Type '{sinkType.FullName}' is abstract or has no public constructor that takes only loggers and optional parameters. " +
+                       "Pass a sink instance to the builder, or run the pipeline through dependency injection.");
         }
-        catch
+        catch (TargetInvocationException ex) when (ex.InnerException is { } cause)
         {
-            // Fall through to log failure
+            throw new InvalidOperationException($"The constructor of '{sinkType.FullName}' threw {cause.GetType().Name}: {cause.Message}", cause);
         }
-
-        DefaultLineageFactoryLogMessages.LineageSinkCreationFailed(_logger, type?.FullName ?? "null");
-
-        return null;
     }
 
     private object? CreateInstance(Type type)
     {
+        if (type.IsAbstract)
+            return null;
+
         ConstructorInfo? selected = null;
         object?[] selectedArguments = [];
 

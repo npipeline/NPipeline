@@ -50,9 +50,9 @@ public sealed partial class SynchronizationContextTests
     ///     CA2007 does not look at <c>await foreach</c>, so nothing in the build reports a loop that captures the context.
     /// </summary>
     [Fact]
-    public void EveryAwaitForeachInTheLibrary_DoesNotCaptureTheContext()
+    public void EveryAwaitForeachInSrc_DoesNotCaptureTheContext()
     {
-        var root = Path.GetFullPath(Path.Combine(ThisFolder(), "..", "..", "..", "..", "src", "NPipeline"));
+        var root = Path.GetFullPath(Path.Combine(ThisFolder(), "..", "..", "..", "..", "src"));
         List<string> captures = [];
 
         foreach (var file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))

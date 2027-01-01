@@ -140,7 +140,7 @@ public class MongoSinkNode<T> : SinkNode<T>, IAsyncDisposable
 
         var batch = new List<T>(WriteBatchSize);
 
-        await foreach (var item in input.WithCancellation(cancellationToken))
+        await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             batch.Add(item);
 

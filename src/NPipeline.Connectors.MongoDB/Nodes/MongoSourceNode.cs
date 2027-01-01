@@ -263,7 +263,7 @@ public class MongoSourceNode<T> : SourceNode<T>, IAsyncDisposable
 
         var mapper = _customMapper ?? MongoMapperBuilder.GetOrCreateMapper<T>();
 
-        await foreach (var document in _cursor.ToAsyncEnumerable().WithCancellation(cancellationToken))
+        await foreach (var document in _cursor.ToAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             var row = new MongoRow(document);
             T? item = null;

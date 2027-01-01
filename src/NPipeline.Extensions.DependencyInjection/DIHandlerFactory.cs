@@ -44,26 +44,11 @@ public sealed class DiHandlerFactory(IServiceProvider serviceProvider) : IErrorH
     ///     Creates an instance of the specified lineage sink type.
     /// </summary>
     /// <param name="sinkType">The type of the lineage sink to create.</param>
-    /// <returns>An instance of <see cref="ILineageSink" />, or null if it cannot be created.</returns>
-    public ILineageSink? CreateLineageSink(Type sinkType)
-    {
-        var instance = serviceProvider.GetService(sinkType);
-
-        if (instance is ILineageSink ls)
-        {
-            MarkContainerOwned(ls);
-            return ls;
-        }
-
-        try
-        {
-            return ActivatorUtilities.CreateInstance(serviceProvider, sinkType) as ILineageSink;
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    /// <returns>The registered sink, or a new one whose constructor arguments come from the container.</returns>
+    /// <exception cref="InvalidOperationException">
+    ///     The type is not a lineage sink, or the container cannot supply one of the constructor's arguments.
+    /// </exception>
+    public ILineageSink? CreateLineageSink(Type sinkType) => CreateSink<ILineageSink>(sinkType);
 
     /// <summary>
     ///     Creates an instance of the specified pipeline lineage sink type (explicit configuration path).
@@ -73,26 +58,11 @@ public sealed class DiHandlerFactory(IServiceProvider serviceProvider) : IErrorH
     ///     unambiguous request to construct that sink (typically via DI and falling back to ActivatorUtilities).
     /// </remarks>
     /// <param name="sinkType">The type of the pipeline lineage sink to create.</param>
-    /// <returns>An instance of <see cref="IPipelineLineageSink" />, or null if it cannot be created.</returns>
-    public IPipelineLineageSink? CreatePipelineLineageSink(Type sinkType)
-    {
-        var instance = serviceProvider.GetService(sinkType);
-
-        if (instance is IPipelineLineageSink pls)
-        {
-            MarkContainerOwned(pls);
-            return pls;
-        }
-
-        try
-        {
-            return ActivatorUtilities.CreateInstance(serviceProvider, sinkType) as IPipelineLineageSink;
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    /// <returns>The registered sink, or a new one whose constructor arguments come from the container.</returns>
+    /// <exception cref="InvalidOperationException">
+    ///     The type is not a pipeline lineage sink, or the container cannot supply one of the constructor's arguments.
+    /// </exception>
+    public IPipelineLineageSink? CreatePipelineLineageSink(Type sinkType) => CreateSink<IPipelineLineageSink>(sinkType);
 
     /// <summary>
     ///     Resolves an optional provider capable of supplying a default pipeline lineage sink (implicit default path).
@@ -103,33 +73,13 @@ public sealed class DiHandlerFactory(IServiceProvider serviceProvider) : IErrorH
     ///     Returns null when no provider is registered or available.
     /// </remarks>
     /// <returns>An <see cref="IPipelineLineageSinkProvider" /> instance or null.</returns>
-    public IPipelineLineageSinkProvider? ResolvePipelineLineageSinkProvider()
-    {
-        try
-        {
-            return serviceProvider.GetService<IPipelineLineageSinkProvider>();
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    public IPipelineLineageSinkProvider? ResolvePipelineLineageSinkProvider() => serviceProvider.GetService<IPipelineLineageSinkProvider>();
 
     /// <summary>
     ///     Resolves an optional lineage collector for tracking data lineage.
     /// </summary>
     /// <returns>An <see cref="ILineageCollector" /> instance or null if lineage is not enabled.</returns>
-    public ILineageCollector? ResolveLineageCollector()
-    {
-        try
-        {
-            return serviceProvider.GetService<ILineageCollector>();
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    public ILineageCollector? ResolveLineageCollector() => serviceProvider.GetService<ILineageCollector>();
 
     /// <summary>
     ///     Creates a lineage report for the given pipeline.
@@ -140,48 +90,34 @@ public sealed class DiHandlerFactory(IServiceProvider serviceProvider) : IErrorH
     ///     Resolves an optional observability collector for tracking performance metrics.
     /// </summary>
     /// <returns>An <see cref="IObservabilityCollector" /> instance or null if observability is not enabled.</returns>
-    public IObservabilityCollector? ResolveObservabilityCollector()
-    {
-        try
-        {
-            return serviceProvider.GetService<IObservabilityCollector>();
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    public IObservabilityCollector? ResolveObservabilityCollector() => serviceProvider.GetService<IObservabilityCollector>();
 
     /// <summary>
     ///     Resolves an optional metrics sink for recording node-level metrics.
     /// </summary>
     /// <returns>An <see cref="IMetricsSink" /> instance or null if no sink is registered.</returns>
-    public IMetricsSink? ResolveMetricsSink()
-    {
-        try
-        {
-            return serviceProvider.GetService<IMetricsSink>();
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    public IMetricsSink? ResolveMetricsSink() => serviceProvider.GetService<IMetricsSink>();
 
     /// <summary>
     ///     Resolves an optional pipeline metrics sink for recording pipeline-level metrics.
     /// </summary>
     /// <returns>An <see cref="IPipelineMetricsSink" /> instance or null if no sink is registered.</returns>
-    public IPipelineMetricsSink? ResolvePipelineMetricsSink()
+    public IPipelineMetricsSink? ResolvePipelineMetricsSink() => serviceProvider.GetService<IPipelineMetricsSink>();
+
+    private TSink CreateSink<TSink>(Type sinkType) where TSink : class
     {
-        try
+        ArgumentNullException.ThrowIfNull(sinkType);
+
+        if (!typeof(TSink).IsAssignableFrom(sinkType))
+            throw new InvalidOperationException($"Type '{sinkType.FullName}' does not implement {typeof(TSink).Name}.");
+
+        if (serviceProvider.GetService(sinkType) is TSink resolved)
         {
-            return serviceProvider.GetService<IPipelineMetricsSink>();
+            MarkContainerOwned(resolved);
+            return resolved;
         }
-        catch
-        {
-            return null;
-        }
+
+        return (TSink)ActivatorUtilities.CreateInstance(serviceProvider, sinkType);
     }
 
     /// <summary>

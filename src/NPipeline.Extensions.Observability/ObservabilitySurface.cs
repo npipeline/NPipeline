@@ -380,10 +380,15 @@ public sealed class ObservabilitySurface : IObservabilitySurface
             ? PipelineAttributeHelper.GetPipelineName(typeof(TDefinition))
             : context.RunIdentity.PipelineName!;
 
-        await collector.EmitMetricsAsync(pipelineName, context.RunIdentity.PipelineId, pipelineRunId, startTime, endTime, success, exception,
-            context.CancellationToken).ConfigureAwait(false);
-
-        ReleaseIfSubPipeline(collector, context);
+        try
+        {
+            await collector.EmitMetricsAsync(pipelineName, context.RunIdentity.PipelineId, pipelineRunId, startTime, endTime, success, exception,
+                context.CancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ReleaseIfSubPipeline(collector, context);
+        }
     }
 
     private async Task EmitMetricsAsync(Type definitionType, PipelineContext context, bool success, Exception? exception)
@@ -401,24 +406,30 @@ public sealed class ObservabilitySurface : IObservabilitySurface
 
         var endTime = DateTime.UtcNow;
 
-        await collector.EmitMetricsAsync(
-            string.IsNullOrWhiteSpace(context.RunIdentity.PipelineName)
-                ? PipelineAttributeHelper.GetPipelineName(definitionType)
-                : context.RunIdentity.PipelineName!,
-            context.RunIdentity.PipelineId,
-            pipelineRunId,
-            startTime,
-            endTime,
-            success,
-            exception,
-            context.CancellationToken).ConfigureAwait(false);
-
-        ReleaseIfSubPipeline(collector, context);
+        try
+        {
+            await collector.EmitMetricsAsync(
+                string.IsNullOrWhiteSpace(context.RunIdentity.PipelineName)
+                    ? PipelineAttributeHelper.GetPipelineName(definitionType)
+                    : context.RunIdentity.PipelineName!,
+                context.RunIdentity.PipelineId,
+                pipelineRunId,
+                startTime,
+                endTime,
+                success,
+                exception,
+                context.CancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ReleaseIfSubPipeline(collector, context);
+        }
     }
 
     /// <summary>
-    ///     Drops a sub-pipeline run's metrics once they are emitted. A composite node starts one sub-pipeline per item,
-    ///     so keeping them would grow the collector with every item. A top-level run's metrics stay readable.
+    ///     Drops a sub-pipeline run's metrics once they are emitted, or could not be. A composite node starts one
+    ///     sub-pipeline per item, so keeping them would grow the collector with every item. A top-level run's metrics stay
+    ///     readable.
     /// </summary>
     private static void ReleaseIfSubPipeline(IObservabilityCollector collector, PipelineContext context)
     {

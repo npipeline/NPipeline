@@ -73,18 +73,29 @@ public class DiLineageFactoryTests
         Assert.Throws<ArgumentNullException>(() => factory.CreateLineageSink(null!));
     }
 
-    [Fact]
-    public void CreateLineageSink_WithNonSinkType_ShouldReturnNull()
+    [Theory]
+    [InlineData(typeof(string), "does not implement")]
+    [InlineData(typeof(DependentLineageSink), nameof(ITestDependency))]
+    [InlineData(typeof(ThrowingLineageSink), "Constructor throws")]
+    public void CreateLineageSink_WhenTheSinkCannotBeCreated_ThrowsTheReason(Type sinkType, string reason)
     {
-        // Arrange
-        var serviceProvider = new ServiceCollection().BuildServiceProvider();
-        var factory = new DiLineageFactory(serviceProvider);
+        var factory = new DiLineageFactory(new ServiceCollection().BuildServiceProvider());
 
-        // Act
-        var sink = factory.CreateLineageSink(typeof(string));
+        var act = () => factory.CreateLineageSink(sinkType);
 
-        // Assert
-        sink.Should().BeNull();
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{reason}*");
+    }
+
+    [Fact]
+    public void CreateLineageSink_WhenTheRegisteredSinkThrows_ThrowsInsteadOfReturningNull()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ThrowingLineageSink>();
+        var factory = new DiLineageFactory(services.BuildServiceProvider());
+
+        var act = () => factory.CreateLineageSink(typeof(ThrowingLineageSink));
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Constructor throws*");
     }
 
     [Fact]
@@ -103,21 +114,6 @@ public class DiLineageFactoryTests
         sink.Should().NotBeNull();
         sink.Should().BeOfType<DependentLineageSink>();
         ((DependentLineageSink)sink!).Dependency.Should().NotBeNull();
-    }
-
-    [Fact]
-    public void CreateLineageSink_WithUnresolvableDependencies_ShouldReturnNull()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        var serviceProvider = services.BuildServiceProvider();
-        var factory = new DiLineageFactory(serviceProvider);
-
-        // Act
-        var sink = factory.CreateLineageSink(typeof(DependentLineageSink));
-
-        // Assert
-        sink.Should().BeNull();
     }
 
     [Fact]
@@ -164,18 +160,29 @@ public class DiLineageFactoryTests
         Assert.Throws<ArgumentNullException>(() => factory.CreatePipelineLineageSink(null!));
     }
 
-    [Fact]
-    public void CreatePipelineLineageSink_WithNonSinkType_ShouldReturnNull()
+    [Theory]
+    [InlineData(typeof(string), "does not implement")]
+    [InlineData(typeof(DependentPipelineLineageSink), nameof(ITestDependency))]
+    [InlineData(typeof(ThrowingPipelineLineageSink), "Constructor throws")]
+    public void CreatePipelineLineageSink_WhenTheSinkCannotBeCreated_ThrowsTheReason(Type sinkType, string reason)
     {
-        // Arrange
-        var serviceProvider = new ServiceCollection().BuildServiceProvider();
-        var factory = new DiLineageFactory(serviceProvider);
+        var factory = new DiLineageFactory(new ServiceCollection().BuildServiceProvider());
 
-        // Act
-        var sink = factory.CreatePipelineLineageSink(typeof(string));
+        var act = () => factory.CreatePipelineLineageSink(sinkType);
 
-        // Assert
-        sink.Should().BeNull();
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{reason}*");
+    }
+
+    [Fact]
+    public void CreatePipelineLineageSink_WhenTheRegisteredSinkThrows_ThrowsInsteadOfReturningNull()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ThrowingPipelineLineageSink>();
+        var factory = new DiLineageFactory(services.BuildServiceProvider());
+
+        var act = () => factory.CreatePipelineLineageSink(typeof(ThrowingPipelineLineageSink));
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Constructor throws*");
     }
 
     [Fact]
@@ -194,21 +201,6 @@ public class DiLineageFactoryTests
         sink.Should().NotBeNull();
         sink.Should().BeOfType<DependentPipelineLineageSink>();
         ((DependentPipelineLineageSink)sink!).Dependency.Should().NotBeNull();
-    }
-
-    [Fact]
-    public void CreatePipelineLineageSink_WithUnresolvableDependencies_ShouldReturnNull()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        var serviceProvider = services.BuildServiceProvider();
-        var factory = new DiLineageFactory(serviceProvider);
-
-        // Act
-        var sink = factory.CreatePipelineLineageSink(typeof(DependentPipelineLineageSink));
-
-        // Assert
-        sink.Should().BeNull();
     }
 
     [Fact]
@@ -307,36 +299,6 @@ public class DiLineageFactoryTests
         // Assert
         collector.Should().NotBeNull();
         collector.Should().BeOfType<LineageCollector>();
-    }
-
-    [Fact]
-    public void CreateLineageSink_WithThrowingConstructor_ShouldReturnNull()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        var serviceProvider = services.BuildServiceProvider();
-        var factory = new DiLineageFactory(serviceProvider);
-
-        // Act
-        var sink = factory.CreateLineageSink(typeof(ThrowingLineageSink));
-
-        // Assert
-        sink.Should().BeNull();
-    }
-
-    [Fact]
-    public void CreatePipelineLineageSink_WithThrowingConstructor_ShouldReturnNull()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        var serviceProvider = services.BuildServiceProvider();
-        var factory = new DiLineageFactory(serviceProvider);
-
-        // Act
-        var sink = factory.CreatePipelineLineageSink(typeof(ThrowingPipelineLineageSink));
-
-        // Assert
-        sink.Should().BeNull();
     }
 
     [Fact]

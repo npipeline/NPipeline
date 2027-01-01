@@ -29,43 +29,16 @@ public sealed class DefaultLineageFactoryTests
         result.Should().BeOfType<TestLineageSink>();
     }
 
-    [Fact]
-    public void CreateLineageSink_WithNonImplementingType_ReturnsNull()
+    [Theory]
+    [InlineData(typeof(double), "does not implement")]
+    [InlineData(typeof(RequiredArgumentLineageSink), "no public constructor")]
+    [InlineData(typeof(AbstractLineageSink), "abstract")]
+    [InlineData(typeof(ThrowingLineageSinkConstructor), "Disk failure during init")]
+    public void CreateLineageSink_WhenTheSinkCannotBeCreated_ThrowsNamingTheTypeAndTheReason(Type sinkType, string reason)
     {
-        // Arrange
-        var sinkType = typeof(double);
+        var act = () => _factory.CreateLineageSink(sinkType);
 
-        // Act
-        var result = _factory.CreateLineageSink(sinkType);
-
-        // Assert
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public void CreateLineageSink_WithTypeWithoutParameterlessConstructor_ReturnsNull()
-    {
-        // Arrange
-        var sinkType = typeof(TypeWithoutParameterlessConstructor);
-
-        // Act
-        var result = _factory.CreateLineageSink(sinkType);
-
-        // Assert
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public void CreateLineageSink_WithThrowingConstructor_ReturnsNull()
-    {
-        // Arrange
-        var sinkType = typeof(ThrowingLineageSinkConstructor);
-
-        // Act
-        var result = _factory.CreateLineageSink(sinkType);
-
-        // Assert
-        result.Should().BeNull();
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain(sinkType.FullName!).And.Contain(reason);
     }
 
     #endregion
@@ -86,30 +59,15 @@ public sealed class DefaultLineageFactoryTests
         result.Should().BeOfType<TestPipelineLineageSink>();
     }
 
-    [Fact]
-    public void CreatePipelineLineageSink_WithNonImplementingType_ReturnsNull()
+    [Theory]
+    [InlineData(typeof(DateTime), "does not implement")]
+    [InlineData(typeof(RequiredArgumentPipelineLineageSink), "no public constructor")]
+    [InlineData(typeof(ThrowingPipelineLineageSinkConstructor), "Disk failure during init")]
+    public void CreatePipelineLineageSink_WhenTheSinkCannotBeCreated_ThrowsNamingTheTypeAndTheReason(Type sinkType, string reason)
     {
-        // Arrange
-        var sinkType = typeof(DateTime);
+        var act = () => _factory.CreatePipelineLineageSink(sinkType);
 
-        // Act
-        var result = _factory.CreatePipelineLineageSink(sinkType);
-
-        // Assert
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public void CreatePipelineLineageSink_WithTypeWithoutParameterlessConstructor_ReturnsNull()
-    {
-        // Arrange
-        var sinkType = typeof(TypeWithoutParameterlessConstructor);
-
-        // Act
-        var result = _factory.CreatePipelineLineageSink(sinkType);
-
-        // Assert
-        result.Should().BeNull();
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain(sinkType.FullName!).And.Contain(reason);
     }
 
     [Fact]
@@ -167,16 +125,6 @@ public sealed class DefaultLineageFactoryTests
         var sink = result.Should().BeOfType<LoggerFactoryLineageSink>().Subject;
         sink.LoggerFactory.Should().BeSameAs(loggerFactory);
         sink.Logger.Should().NotBeNull();
-    }
-
-    [Fact]
-    public void CreatePipelineLineageSink_WithRequiredNonLoggerParameter_ReturnsNull()
-    {
-        // Act
-        var result = _factory.CreatePipelineLineageSink(typeof(RequiredArgumentPipelineLineageSink));
-
-        // Assert
-        result.Should().BeNull();
     }
 
     [Fact]
@@ -246,11 +194,24 @@ public sealed class DefaultLineageFactoryTests
             Task.CompletedTask;
     }
 
-    private sealed class TypeWithoutParameterlessConstructor
+    private sealed class ThrowingPipelineLineageSinkConstructor : IPipelineLineageSink
     {
-        public TypeWithoutParameterlessConstructor(string _)
+        public ThrowingPipelineLineageSinkConstructor()
         {
+            throw new IOException("Disk failure during init");
         }
+
+        public Task RecordAsync(PipelineLineageReport report, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private abstract class AbstractLineageSink : ILineageSink
+    {
+        public abstract Task RecordAsync(LineageRecord record, CancellationToken cancellationToken);
+    }
+
+    private sealed class RequiredArgumentLineageSink(string path) : ILineageSink
+    {
+        public Task RecordAsync(LineageRecord record, CancellationToken cancellationToken) => Task.FromResult(path);
     }
 
     private sealed class OptionalLoggerPipelineLineageSink(ILogger<OptionalLoggerPipelineLineageSink>? logger = null, string name = "default")

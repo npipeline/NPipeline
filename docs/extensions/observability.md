@@ -234,6 +234,9 @@ services.AddNPipelineObservability<LoggingMetricsSink, LoggingPipelineMetricsSin
 | `LoggingMetricsSink` | Logs node metrics via `ILogger` |
 | `LoggingPipelineMetricsSink` | Logs pipeline metrics via `ILogger` |
 
+A metrics sink can't fail the run, because the sinks are created and called after the nodes finish. If the container can't
+create a sink, or a sink throws, NPipeline logs the exception as an error and sends no more of that run's metrics.
+
 ### Custom Sink Example
 
 ```csharp

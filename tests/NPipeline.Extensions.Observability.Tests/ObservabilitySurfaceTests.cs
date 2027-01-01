@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NPipeline.Configuration;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.Branching;
@@ -69,6 +70,64 @@ public sealed class ObservabilitySurfaceTests
         Assert.Equal([1], received);
         Assert.True(observer.Thrown > 0);
         Assert.Same(observer, context.Observability.ExecutionObserver);
+    }
+
+    /// <summary>
+    ///     The sinks are resolved once the nodes have finished, so a sink the container cannot create is reported, and the
+    ///     completed run stands. Each registration order selects a different <see cref="IObservabilityFactory" />.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMetricsSinkThatCannotBeCreated_IsLoggedAndDoesNotFailTheRun(bool coreRegisteredFirst)
+    {
+        var received = new List<int>();
+        var errors = new ErrorLog();
+        var services = new ServiceCollection().AddLogging(logging => logging.AddProvider(errors));
+
+        if (coreRegisteredFirst)
+            _ = services.AddNPipeline();
+
+        _ = services.AddNPipelineObservability(_ => throw new IOException("Disk failure during init"), _ => throw new NotSupportedException());
+
+        if (!coreRegisteredFirst)
+            _ = services.AddNPipeline();
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        await using var context = scope.ServiceProvider.CreatePipelineContext();
+
+        await scope.ServiceProvider.GetRequiredService<IPipelineRunner>().RunAsync(new SourceToSink(received), context);
+
+        Assert.Equal([1], received);
+        Assert.Equal("Disk failure during init", Assert.IsType<IOException>(Assert.Single(errors.Exceptions)).Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASubPipelineWhoseMetricsCannotBeEmitted_IsStillReleasedFromTheCollector(bool genericOverload)
+    {
+        // FixedCollectorFactory throws when it is asked for a sink.
+        var collector = new ObservabilityCollector(new FixedCollectorFactory(null));
+        var surface = new ObservabilitySurface();
+
+        await using var context = new PipelineContext(new PipelineContextConfiguration(
+            ObservabilityFactory: new FixedCollectorFactory(collector)));
+
+        context.RunIdentity.PipelineId = Guid.NewGuid();
+        context.RunIdentity.ParentPipelineId = Guid.NewGuid();
+        collector.RecordNodeStart("node", DateTimeOffset.UtcNow, context.RunIdentity.PipelineId);
+
+        if (genericOverload)
+            await surface.FailPipeline<TestDefinition>(context, new InvalidOperationException(), surface.BeginPipeline<TestDefinition>(context));
+        else
+        {
+            var definitionType = typeof(TestDefinition);
+            await surface.FailPipeline(definitionType, context, new InvalidOperationException(), surface.BeginPipeline(definitionType, context));
+        }
+
+        Assert.Empty(collector.GetNodeMetrics());
     }
 
     [Fact]
@@ -280,6 +339,27 @@ public sealed class ObservabilitySurfaceTests
 
             Thrown++;
             throw new InvalidOperationException("observer bug");
+        }
+    }
+
+    private sealed class ErrorLog : ILoggerProvider, ILogger
+    {
+        public List<Exception?> Exceptions { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+                Exceptions.Add(exception);
+        }
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public void Dispose()
+        {
         }
     }
 

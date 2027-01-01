@@ -274,6 +274,45 @@ public sealed class RuntimePipelineBinderTests
             .MustNotHaveHappened();
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task BindAsync_LineageSinkTypeThatCannotBeCreated_ThrowsNamingTheSink(bool pipelineLevel, bool factoryThrows)
+    {
+        // Arrange
+        var sinkType = pipelineLevel ? typeof(TestPipelineLineageSink) : typeof(TestLineageSink);
+
+        var graph = pipelineLevel
+            ? CreateGraph(pipelineLineageSinkType: sinkType)
+            : CreateGraph(true, lineageSinkType: sinkType);
+
+        var lineageFactory = A.Fake<ILineageFactory>();
+        var cause = new IOException("Disk failure during init");
+
+        if (factoryThrows)
+        {
+            _ = A.CallTo(() => lineageFactory.CreateLineageSink(sinkType)).Throws(cause);
+            _ = A.CallTo(() => lineageFactory.CreatePipelineLineageSink(sinkType)).Throws(cause);
+        }
+        else
+        {
+            _ = A.CallTo(() => lineageFactory.CreateLineageSink(sinkType)).Returns(null);
+            _ = A.CallTo(() => lineageFactory.CreatePipelineLineageSink(sinkType)).Returns(null);
+        }
+
+        var context = new PipelineContext(new PipelineContextConfiguration(LineageFactory: lineageFactory));
+
+        // Act
+        var act = () => _binder.BindAsync(graph, context);
+
+        // Assert
+        var exception = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
+        _ = exception.Message.Should().Contain(sinkType.FullName!).And.Contain(factoryThrows ? cause.Message : "returned no instance");
+        _ = exception.InnerException.Should().BeSameAs(factoryThrows ? cause : null);
+    }
+
     [Fact]
     public async Task BindAsync_LineageRouteOptions_NormalizesToRuntimeRouteOptionsAndAddsContract()
     {

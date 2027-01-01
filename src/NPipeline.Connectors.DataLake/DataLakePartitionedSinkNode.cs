@@ -104,7 +104,7 @@ public sealed class DataLakePartitionedSinkNode<T> : SinkNode<T>
         var sequenceContext = new FileSequenceContext();
         long totalBufferedRows = 0;
 
-        await foreach (var record in input.WithCancellation(cancellationToken))
+        await foreach (var record in input.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             if (record is null)
                 continue;
@@ -180,7 +180,7 @@ public sealed class DataLakePartitionedSinkNode<T> : SinkNode<T>
         var buffer = new List<T>(_options.RowGroupSize);
         var sequenceContext = new FileSequenceContext();
 
-        await foreach (var record in input.WithCancellation(cancellationToken))
+        await foreach (var record in input.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             if (record is null)
                 continue;

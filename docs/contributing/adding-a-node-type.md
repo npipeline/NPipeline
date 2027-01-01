@@ -68,7 +68,7 @@ public sealed class ConsoleSink<T> : SinkNode<T>
     public override async Task ConsumeAsync(
         IDataStream<T> input, PipelineContext context, CancellationToken cancellationToken)
     {
-        await foreach (var item in input.WithCancellation(cancellationToken))
+        await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             Console.WriteLine(item);
         }

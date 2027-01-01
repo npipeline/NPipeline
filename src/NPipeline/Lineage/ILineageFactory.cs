@@ -11,7 +11,11 @@ public interface ILineageFactory
     ///     Creates an instance of the specified lineage sink type.
     /// </summary>
     /// <param name="sinkType">The type of the lineage sink to create.</param>
-    /// <returns>An instance of <see cref="ILineageSink" />, or null if it cannot be created.</returns>
+    /// <returns>An instance of <see cref="ILineageSink" />.</returns>
+    /// <remarks>
+    ///     Throw when the sink cannot be created; the exception becomes the cause of the failed run. Returning null also
+    ///     fails the run, but without a cause.
+    /// </remarks>
     ILineageSink? CreateLineageSink(Type sinkType);
 
     /// <summary>
@@ -29,9 +33,11 @@ public interface ILineageFactory
     /// <remarks>
     ///     Use this when a concrete sink type is explicitly configured via the builder or context. This is an imperative,
     ///     unambiguous request to construct that sink (typically via DI and falling back to ActivatorUtilities).
+    ///     Throw when the sink cannot be created; the exception becomes the cause of the failed run. Returning null also
+    ///     fails the run, but without a cause.
     /// </remarks>
     /// <param name="sinkType">The type of the pipeline lineage sink to create.</param>
-    /// <returns>An instance of <see cref="IPipelineLineageSink" />, or null if it cannot be created.</returns>
+    /// <returns>An instance of <see cref="IPipelineLineageSink" />.</returns>
     IPipelineLineageSink? CreatePipelineLineageSink(Type sinkType);
 
     /// <summary>

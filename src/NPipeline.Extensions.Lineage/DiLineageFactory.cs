@@ -30,31 +30,11 @@ public sealed class DiLineageFactory : ILineageFactory
     ///     Creates an instance of the specified lineage sink type.
     /// </summary>
     /// <param name="sinkType">The type of the lineage sink to create.</param>
-    /// <returns>An instance of <see cref="ILineageSink" />, or null if it cannot be created.</returns>
-    public ILineageSink? CreateLineageSink(Type sinkType)
-    {
-        ArgumentNullException.ThrowIfNull(sinkType);
-
-        if (!typeof(ILineageSink).IsAssignableFrom(sinkType))
-            return null;
-
-        try
-        {
-            var resolved = (ILineageSink?)_serviceProvider.GetService(sinkType);
-
-            if (resolved is not null)
-            {
-                MarkContainerOwned(resolved);
-                return resolved;
-            }
-
-            return (ILineageSink?)ActivatorUtilities.CreateInstance(_serviceProvider, sinkType);
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    /// <returns>The registered sink, or a new one whose constructor arguments come from the container.</returns>
+    /// <exception cref="InvalidOperationException">
+    ///     The type is not a lineage sink, or the container cannot supply one of the constructor's arguments.
+    /// </exception>
+    public ILineageSink? CreateLineageSink(Type sinkType) => CreateSink<ILineageSink>(sinkType);
 
     /// <summary>
     ///     Creates an instance of the specified pipeline lineage sink type (explicit configuration path).
@@ -64,31 +44,11 @@ public sealed class DiLineageFactory : ILineageFactory
     ///     unambiguous request to construct that sink (typically via DI and falling back to ActivatorUtilities).
     /// </remarks>
     /// <param name="sinkType">The type of the pipeline lineage sink to create.</param>
-    /// <returns>An instance of <see cref="IPipelineLineageSink" />, or null if it cannot be created.</returns>
-    public IPipelineLineageSink? CreatePipelineLineageSink(Type sinkType)
-    {
-        ArgumentNullException.ThrowIfNull(sinkType);
-
-        if (!typeof(IPipelineLineageSink).IsAssignableFrom(sinkType))
-            return null;
-
-        try
-        {
-            var resolved = (IPipelineLineageSink?)_serviceProvider.GetService(sinkType);
-
-            if (resolved is not null)
-            {
-                MarkContainerOwned(resolved);
-                return resolved;
-            }
-
-            return (IPipelineLineageSink?)ActivatorUtilities.CreateInstance(_serviceProvider, sinkType);
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    /// <returns>The registered sink, or a new one whose constructor arguments come from the container.</returns>
+    /// <exception cref="InvalidOperationException">
+    ///     The type is not a pipeline lineage sink, or the container cannot supply one of the constructor's arguments.
+    /// </exception>
+    public IPipelineLineageSink? CreatePipelineLineageSink(Type sinkType) => CreateSink<IPipelineLineageSink>(sinkType);
 
     /// <summary>
     ///     Resolves an optional provider capable of supplying a default pipeline lineage sink (implicit default path).
@@ -112,6 +72,22 @@ public sealed class DiLineageFactory : ILineageFactory
     /// </summary>
     public PipelineLineageReport? CreateLineageReport(string pipelineName, Guid pipelineId, PipelineGraph graph, Guid runId)
         => LineageGenerator.Generate(pipelineName, pipelineId, graph, runId);
+
+    private TSink CreateSink<TSink>(Type sinkType) where TSink : class
+    {
+        ArgumentNullException.ThrowIfNull(sinkType);
+
+        if (!typeof(TSink).IsAssignableFrom(sinkType))
+            throw new InvalidOperationException($"Type '{sinkType.FullName}' does not implement {typeof(TSink).Name}.");
+
+        if (_serviceProvider.GetService(sinkType) is TSink resolved)
+        {
+            MarkContainerOwned(resolved);
+            return resolved;
+        }
+
+        return (TSink)ActivatorUtilities.CreateInstance(_serviceProvider, sinkType);
+    }
 
     /// <summary>
     ///     Remembers an instance the container owns. Only disposable instances matter to the ownership check, so the

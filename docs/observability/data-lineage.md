@@ -60,6 +60,13 @@ public void Define(PipelineBuilder builder, PipelineContext context)
 An `ILineageSink` (item-level) is only invoked when item-level lineage is enabled. Configuring one without
 calling `EnableItemLevelLineage()` logs a warning, because the sink would otherwise never fire.
 
+### Sinks registered by type
+
+When you add a sink to the builder by type, with `AddLineageSink<T>()` or `AddPipelineLineageSink<T>()`, the run creates
+it. With dependency injection, constructor arguments come from the container. Without it, the type needs a public
+constructor that takes only loggers and optional parameters. If the sink can't be created, the run fails before any node
+starts, with an error that names the type and the cause.
+
 ### Without dependency injection
 
 `AddNPipelineLineage()` gives the DI runner its lineage module. A runner built without DI needs one too, or it tracks

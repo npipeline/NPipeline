@@ -172,7 +172,7 @@ public sealed class DataLakeTableWriter<T> : IAsyncDisposable
         var partitionBuffers = new Dictionary<string, List<T>>(StringComparer.OrdinalIgnoreCase);
         long totalBufferedRows = 0;
 
-        await foreach (var record in data.WithCancellation(cancellationToken))
+        await foreach (var record in data.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             if (record is null)
                 continue;
@@ -303,7 +303,7 @@ public sealed class DataLakeTableWriter<T> : IAsyncDisposable
     {
         var buffer = new List<T>(_options.RowGroupSize);
 
-        await foreach (var record in data.WithCancellation(cancellationToken))
+        await foreach (var record in data.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             if (record is null)
                 continue;

@@ -98,7 +98,7 @@ public abstract class DatabaseSinkNode<T> : SinkNode<T>
 
             var batch = new List<T>(BatchSize);
 
-            await foreach (var item in input.WithCancellation(cancellationToken))
+            await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
                 batch.Add(item);
 
@@ -139,7 +139,7 @@ public abstract class DatabaseSinkNode<T> : SinkNode<T>
 
         var batch = new List<T>(BatchSize);
 
-        await foreach (var item in input.WithCancellation(cancellationToken))
+        await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             batch.Add(item);
 

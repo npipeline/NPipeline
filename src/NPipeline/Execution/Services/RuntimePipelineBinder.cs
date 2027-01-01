@@ -402,25 +402,36 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
             return context.DeadLetterSink;
 
         var factory = context.ErrorHandlerFactory;
-        IDeadLetterSink? created;
+        return CreateSink("dead-letter sink", sinkType, factory, factory.CreateDeadLetterSink, factory.CallerOwnsCreatedInstance, runOwned);
+    }
+
+    /// <summary>
+    ///     Creates a sink that the pipeline configured by type. Any failure fails the run: without the sink, whatever it
+    ///     should have received would be lost silently.
+    /// </summary>
+    private static TSink CreateSink<TSink>(string description, Type sinkType, object factory, Func<Type, TSink?> create,
+        Func<object, bool> callerOwns, List<object> runOwned)
+        where TSink : class
+    {
+        TSink? created;
 
         try
         {
-            created = factory.CreateDeadLetterSink(sinkType);
+            created = create(sinkType);
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException($"Unable to create the dead-letter sink '{sinkType.FullName}'. {ex.Message}", ex);
+            throw new InvalidOperationException($"Unable to create the {description} '{sinkType.FullName}'. {ex.Message}", ex);
         }
 
         if (created is null)
         {
             throw new InvalidOperationException(
-                $"Unable to create the dead-letter sink '{sinkType.FullName}': {factory.GetType().Name} returned no instance. " +
-                $"Check that the type implements {nameof(IDeadLetterSink)}.");
+                $"Unable to create the {description} '{sinkType.FullName}': {factory.GetType().Name} returned no instance. " +
+                $"Check that the type implements {typeof(TSink).Name}.");
         }
 
-        if (factory.CallerOwnsCreatedInstance(created))
+        if (callerOwns(created))
             runOwned.Add(created);
 
         return created;
@@ -432,14 +443,10 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
         if (graph.Lineage.LineageSink is not null)
             return graph.Lineage.LineageSink;
 
-        if (graph.Lineage.LineageSinkType is not null)
+        if (graph.Lineage.LineageSinkType is { } sinkType)
         {
-            var created = lineageFactory.CreateLineageSink(graph.Lineage.LineageSinkType);
-
-            if (created is not null && lineageFactory.CallerOwnsCreatedInstance(created))
-                runOwned.Add(created);
-
-            return created;
+            return CreateSink("lineage sink", sinkType, lineageFactory, lineageFactory.CreateLineageSink,
+                lineageFactory.CallerOwnsCreatedInstance, runOwned);
         }
 
         if (context.Lineage.LineageSink is not null)
@@ -454,14 +461,10 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
         if (graph.Lineage.PipelineLineageSink is not null)
             return graph.Lineage.PipelineLineageSink;
 
-        if (graph.Lineage.PipelineLineageSinkType is not null)
+        if (graph.Lineage.PipelineLineageSinkType is { } sinkType)
         {
-            var created = lineageFactory.CreatePipelineLineageSink(graph.Lineage.PipelineLineageSinkType);
-
-            if (created is not null && lineageFactory.CallerOwnsCreatedInstance(created))
-                runOwned.Add(created);
-
-            return created;
+            return CreateSink("pipeline lineage sink", sinkType, lineageFactory, lineageFactory.CreatePipelineLineageSink,
+                lineageFactory.CallerOwnsCreatedInstance, runOwned);
         }
 
         if (context.Lineage.PipelineLineageSink is not null)

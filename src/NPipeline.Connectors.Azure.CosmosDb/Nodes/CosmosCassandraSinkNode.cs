@@ -64,7 +64,7 @@ public sealed class CosmosCassandraSinkNode<T> : SinkNode<T>
             var sink = adapter.CreateSinkExecutor<T>(client, _configuration);
             var items = new List<T>();
 
-            await foreach (var item in input.WithCancellation(cancellationToken))
+            await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
                 items.Add(item);
             }

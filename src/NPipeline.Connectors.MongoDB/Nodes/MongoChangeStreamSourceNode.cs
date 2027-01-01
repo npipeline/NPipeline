@@ -199,7 +199,7 @@ public class MongoChangeStreamSourceNode<T> : SourceNode<T>, IAsyncDisposable
 
         var mapper = _mapper ?? BuildDefaultMapper();
 
-        await foreach (var change in _cursor.ToAsyncEnumerable().WithCancellation(cancellationToken))
+        await foreach (var change in _cursor.ToAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
 

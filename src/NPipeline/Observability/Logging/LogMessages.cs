@@ -182,16 +182,6 @@ internal static partial class PersistenceServiceLogMessages
 }
 
 /// <summary>
-///     Source-generated logging methods for default lineage factory operations.
-/// </summary>
-[ExcludeFromCodeCoverage]
-internal static partial class DefaultLineageFactoryLogMessages
-{
-    [LoggerMessage(1, LogLevel.Warning, "Failed to create lineage sink of type {SinkType}")]
-    public static partial void LineageSinkCreationFailed(ILogger logger, string sinkType);
-}
-
-/// <summary>
 ///     Source-generated logging methods for runtime pipeline binding.
 /// </summary>
 [ExcludeFromCodeCoverage]
