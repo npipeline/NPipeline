@@ -28,6 +28,9 @@ internal interface ILineageProvenanceNode;
 
 internal static class LineageProvenanceSupport
 {
+    /// <summary>The category problems with a node's lineage are logged under.</summary>
+    public const string LogCategory = "NPipeline.Lineage";
+
     /// <summary>
     ///     Whether running <paramref name="node" /> under <paramref name="strategy" /> reports the provenance of each
     ///     output, so its lineage can be mapped by input index instead of by position.

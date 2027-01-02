@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using NPipeline.DataFlow.Timestamping;
 using NPipeline.DataFlow.Windowing;
+using NPipeline.Execution.Lineage;
 using NPipeline.Nodes.Internal;
 using NPipeline.Pipeline;
 using NPipeline.Utils;
@@ -35,7 +36,7 @@ namespace NPipeline.Nodes;
 /// <typeparam name="TIn1">The type of the data from the first input stream.</typeparam>
 /// <typeparam name="TIn2">The type of the data from the second input stream.</typeparam>
 /// <typeparam name="TOut">The type of the output data after the join.</typeparam>
-public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey, TIn1, TIn2, TOut> where TKey : notnull
+public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey, TIn1, TIn2, TOut>, ILineageMergeNode where TKey : notnull
 {
     private readonly TimeSpan _maxOutOfOrderness;
     private readonly TimestampExtractor<TIn1>? _timestampExtractor1;
@@ -87,11 +88,24 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
     public long LateItemsDropped => Interlocked.Read(ref _lateItemsDropped);
 
     /// <inheritdoc />
-    protected override async IAsyncEnumerable<TOut> ExecuteJoinAsync(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input, PipelineContext context,
+    protected override IAsyncEnumerable<TOut> ExecuteJoinAsync(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input, PipelineContext context,
+        CancellationToken cancellationToken) =>
+        MergeLineage.For(this, context) is { } lineage
+            ? ExecuteAsync<TrackedJoinItem<TIn1>, TrackedJoinItem<TIn2>>(input, lineage, cancellationToken)
+            : ExecuteAsync<UntrackedJoinItem<TIn1>, UntrackedJoinItem<TIn2>>(input, null, cancellationToken);
+
+    // A subclass that joins in its own way, or changes the outputs of this one, yields outputs that are not reported.
+    bool ILineageMergeNode.ReportsLineage =>
+        ((Func<IAsyncEnumerable<JoinInput<TIn1, TIn2>>, PipelineContext, CancellationToken, IAsyncEnumerable<TOut>>)ExecuteJoinAsync).Method.DeclaringType
+        == typeof(TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut>);
+
+    private async IAsyncEnumerable<TOut> ExecuteAsync<TLeft, TRight>(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input, MergeLineage? lineage,
         [EnumeratorCancellation] CancellationToken cancellationToken)
+        where TLeft : struct, IJoinItem<TIn1, TLeft>
+        where TRight : struct, IJoinItem<TIn2, TRight>
     {
         // All state is local to one execution, so a node retry or a second run starts clean.
-        var windows = new Dictionary<IWindow, WindowState>();
+        var windows = new Dictionary<IWindow, WindowState<TLeft, TRight>>();
         var expiry = new PriorityQueue<IWindow, DateTimeOffset>();
 
         // Per-input watermark state: the join's watermark follows the slower input, and stays at MinValue
@@ -119,7 +133,10 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
                 if (item.Side == JoinInputSide.Left)
                 {
                     if (item.Left is not { } item1)
+                    {
+                        lineage?.ReportEnd(lineage.Current);
                         continue;
+                    }
 
                     var timestamp1 = TimestampUtils.ResolveEventTime(item1, _timestampExtractor1);
                     sawLeft = true;
@@ -132,7 +149,12 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
                     if (key1 is null)
                     {
                         if (emitUnmatchedLeft)
+                        {
+                            lineage?.ReportOutput(lineage.Current);
                             yield return CreateOutputFromLeft(item1);
+                        }
+                        else
+                            lineage?.ReportEnd(lineage.Current);
                     }
                     else
                     {
@@ -160,11 +182,16 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
 
                                 for (var i = 0; i < matches.Count; i++)
                                 {
-                                    yield return CreateOutput(item1, matches[i]);
+                                    lineage?.ReportOutput(lineage.Current, matches[i].Source);
+                                    yield return CreateOutput(item1, matches[i].Item);
                                 }
                             }
 
-                            state.Left.Add(key1, item1, matched);
+                            state.Left.Add(key1, TLeft.Create(item1, lineage), matched);
+
+                            if (lineage is not null)
+                                lineage.Current.OpenWindows++;
+
                             TrackMax(ref _maxWaitingItems1, Interlocked.Increment(ref _waitingItems1));
                         }
 
@@ -173,16 +200,25 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
                         if (!landedInLiveWindow)
                         {
                             if (emitUnmatchedLeft)
+                            {
+                                lineage?.ReportOutput(lineage.Current);
                                 yield return CreateOutputFromLeft(item1);
+                            }
                             else
+                            {
                                 _ = Interlocked.Increment(ref _lateItemsDropped);
+                                lineage?.ReportEnd(lineage.Current);
+                            }
                         }
                     }
                 }
                 else
                 {
                     if (item.Right is not { } item2)
+                    {
+                        lineage?.ReportEnd(lineage.Current);
                         continue;
+                    }
 
                     var timestamp2 = TimestampUtils.ResolveEventTime(item2, _timestampExtractor2);
                     sawRight = true;
@@ -194,7 +230,12 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
                     if (key2 is null)
                     {
                         if (emitUnmatchedRight)
+                        {
+                            lineage?.ReportOutput(lineage.Current);
                             yield return CreateOutputFromRight(item2);
+                        }
+                        else
+                            lineage?.ReportEnd(lineage.Current);
                     }
                     else
                     {
@@ -220,20 +261,31 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
 
                                 for (var i = 0; i < matches.Count; i++)
                                 {
-                                    yield return CreateOutput(matches[i], item2);
+                                    lineage?.ReportOutput(lineage.Current, matches[i].Source);
+                                    yield return CreateOutput(matches[i].Item, item2);
                                 }
                             }
 
-                            state.Right.Add(key2, item2, matched);
+                            state.Right.Add(key2, TRight.Create(item2, lineage), matched);
+
+                            if (lineage is not null)
+                                lineage.Current.OpenWindows++;
+
                             TrackMax(ref _maxWaitingItems2, Interlocked.Increment(ref _waitingItems2));
                         }
 
                         if (!landedInLiveWindow)
                         {
                             if (emitUnmatchedRight)
+                            {
+                                lineage?.ReportOutput(lineage.Current);
                                 yield return CreateOutputFromRight(item2);
+                            }
                             else
+                            {
                                 _ = Interlocked.Increment(ref _lateItemsDropped);
+                                lineage?.ReportEnd(lineage.Current);
+                            }
                         }
                     }
                 }
@@ -261,23 +313,29 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
                     {
                         foreach (var unmatchedLeft in state.Left.Unmatched())
                         {
-                            yield return CreateOutputFromLeft(unmatchedLeft);
+                            lineage?.ReportOutput(unmatchedLeft.Source);
+                            yield return CreateOutputFromLeft(unmatchedLeft.Item);
                         }
                     }
+                    else if (lineage is not null)
+                        EndUnmatched<TIn1, TLeft>(state.Left, lineage);
 
                     if (emitUnmatchedRight)
                     {
                         foreach (var unmatchedRight in state.Right.Unmatched())
                         {
-                            yield return CreateOutputFromRight(unmatchedRight);
+                            lineage?.ReportOutput(unmatchedRight.Source);
+                            yield return CreateOutputFromRight(unmatchedRight.Item);
                         }
                     }
+                    else if (lineage is not null)
+                        EndUnmatched<TIn2, TRight>(state.Right, lineage);
                 }
             }
 
             // End of stream: emit the remaining windows' unmatched items in window order, as a watermark would have.
             // The state is then released.
-            if (emitUnmatchedLeft || emitUnmatchedRight)
+            if (emitUnmatchedLeft || emitUnmatchedRight || lineage is not null)
             {
                 while (expiry.TryDequeue(out var window, out _))
                 {
@@ -288,17 +346,23 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
                     {
                         foreach (var unmatchedLeft in state.Left.Unmatched())
                         {
-                            yield return CreateOutputFromLeft(unmatchedLeft);
+                            lineage?.ReportOutput(unmatchedLeft.Source);
+                            yield return CreateOutputFromLeft(unmatchedLeft.Item);
                         }
                     }
+                    else if (lineage is not null)
+                        EndUnmatched<TIn1, TLeft>(state.Left, lineage);
 
                     if (emitUnmatchedRight)
                     {
                         foreach (var unmatchedRight in state.Right.Unmatched())
                         {
-                            yield return CreateOutputFromRight(unmatchedRight);
+                            lineage?.ReportOutput(unmatchedRight.Source);
+                            yield return CreateOutputFromRight(unmatchedRight.Item);
                         }
                     }
+                    else if (lineage is not null)
+                        EndUnmatched<TIn2, TRight>(state.Right, lineage);
                 }
             }
         }
@@ -332,14 +396,26 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
         return assigned as IReadOnlyList<IWindow> ?? [.. assigned];
     }
 
-    private static WindowState GetOrAddWindow(Dictionary<IWindow, WindowState> windows,
+    /// <summary>
+    ///     Ends the lineage of the items a closing window held unmatched, except those another window still holds.
+    /// </summary>
+    private static void EndUnmatched<T, TItem>(JoinSide<TKey, TItem> side, MergeLineage lineage) where TItem : struct, IJoinItem<T, TItem>
+    {
+        foreach (var item in side.Unmatched())
+        {
+            if (--item.Source.OpenWindows == 0)
+                lineage.ReportEnd(item.Source);
+        }
+    }
+
+    private static WindowState<TLeft, TRight> GetOrAddWindow<TLeft, TRight>(Dictionary<IWindow, WindowState<TLeft, TRight>> windows,
         PriorityQueue<IWindow, DateTimeOffset> expiry, IWindow window)
     {
         ref var state = ref CollectionsMarshal.GetValueRefOrAddDefault(windows, window, out var exists);
 
         if (!exists)
         {
-            state = new WindowState();
+            state = new WindowState<TLeft, TRight>();
             expiry.Enqueue(window, window.End);
         }
 
@@ -362,10 +438,10 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
     /// <summary>
     ///     The retained items for one window, split by input.
     /// </summary>
-    private sealed class WindowState
+    private sealed class WindowState<TLeft, TRight>
     {
-        public JoinSide<TKey, TIn1> Left { get; } = new();
+        public JoinSide<TKey, TLeft> Left { get; } = new();
 
-        public JoinSide<TKey, TIn2> Right { get; } = new();
+        public JoinSide<TKey, TRight> Right { get; } = new();
     }
 }

@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NPipeline.Lineage;
 
 namespace NPipeline.Execution.Lineage;
@@ -24,6 +26,9 @@ internal enum LineageProvenanceKind
 
     /// <summary>The item is finished. Its outputs, if any, were reported as <see cref="PartialOutput" />.</summary>
     Done,
+
+    /// <summary>The item and the ones after it were combined into one output, the one being yielded, and nothing more.</summary>
+    MergedOutput,
 }
 
 /// <summary>
@@ -35,7 +40,12 @@ internal enum LineageProvenanceKind
 ///     For <see cref="LineageProvenanceKind.Done" />, why the item ended: an outcome such as
 ///     <see cref="LineageOutcomeReason.FilteredOut" /> when it produced no output.
 /// </param>
-internal readonly record struct LineageProvenance(long InputIndex, LineageProvenanceKind Kind, LineageOutcomeReason Outcome = LineageOutcomeReason.Emitted);
+/// <param name="Count">For <see cref="LineageProvenanceKind.MergedOutput" />, how many items were combined.</param>
+internal readonly record struct LineageProvenance(
+    long InputIndex,
+    LineageProvenanceKind Kind,
+    LineageOutcomeReason Outcome = LineageOutcomeReason.Emitted,
+    int Count = 1);
 
 /// <summary>
 ///     One transform's lineage state for a run, keyed by input index: the lineage of each input item, registered by the
@@ -55,8 +65,11 @@ internal readonly record struct LineageProvenance(long InputIndex, LineageProven
 ///         state stays bounded by the items in flight.
 ///     </para>
 /// </remarks>
-internal sealed class LineageNodeState(bool reportsProvenance = false, ILineageSink? sink = null)
+internal sealed class LineageNodeState(bool reportsProvenance = false, ILineageSink? sink = null, ILogger? logger = null)
 {
+    private const long NotCounted = -1;
+    private long _inputsRead = NotCounted;
+
     public ConcurrentDictionary<long, LineageItemOutcome> Outcomes { get; } = new();
 
     public ConcurrentDictionary<long, LineageInputMetadata> Inputs { get; } = new();
@@ -74,6 +87,20 @@ internal sealed class LineageNodeState(bool reportsProvenance = false, ILineageS
     ///     to carry its lineage to a sink node.
     /// </summary>
     public ILineageSink? Sink { get; } = sink;
+
+    public ILogger Logger { get; } = logger ?? NullLogger.Instance;
+
+    /// <summary>
+    ///     How many input items the node has been given, or null when nobody counts them.
+    /// </summary>
+    public long? InputsRead => Volatile.Read(ref _inputsRead) is >= 0 and var count
+        ? count
+        : null;
+
+    public void StartCountingInputs() => Volatile.Write(ref _inputsRead, 0);
+
+    // One reader gives the node its items, so this is the only writer.
+    public void CountInput() => Volatile.Write(ref _inputsRead, _inputsRead + 1);
 }
 
 /// <summary>
@@ -82,13 +109,24 @@ internal sealed class LineageNodeState(bool reportsProvenance = false, ILineageS
 /// </summary>
 internal sealed class LineageNodeOutcomeRegistry
 {
+    private readonly ConcurrentDictionary<string, MergeLineage> _merges = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, LineageNodeState> _nodes = new(StringComparer.Ordinal);
 
     /// <summary>
     ///     Starts a node's lineage state, replacing any left from an earlier attempt.
     /// </summary>
-    public void BeginNode(string nodeId, bool reportsProvenance = false, ILineageSink? sink = null) =>
-        _nodes[nodeId] = new LineageNodeState(reportsProvenance, sink);
+    public void BeginNode(string nodeId, bool reportsProvenance = false, ILineageSink? sink = null, ILogger? logger = null) =>
+        _nodes[nodeId] = new LineageNodeState(reportsProvenance, sink, logger);
+
+    /// <summary>
+    ///     Starts the lineage of a join or an aggregate, replacing any left from an earlier attempt.
+    /// </summary>
+    public void BeginMerge(string nodeId, MergeLineage lineage) => _merges[nodeId] = lineage;
+
+    /// <summary>
+    ///     Gets the lineage a join or an aggregate reports to, or null when it has none.
+    /// </summary>
+    public MergeLineage? GetMerge(string nodeId) => _merges.GetValueOrDefault(nodeId);
 
     /// <summary>
     ///     Returns the node's lineage state, starting one without provenance if the node has none.
@@ -120,7 +158,11 @@ internal sealed class LineageNodeOutcomeRegistry
     ///     Releases every node's state when the run ends, including nodes whose output was never enumerated and so never
     ///     reached their own release.
     /// </summary>
-    public void Clear() => _nodes.Clear();
+    public void Clear()
+    {
+        _nodes.Clear();
+        _merges.Clear();
+    }
 
     internal static void RecordInto(ConcurrentDictionary<long, LineageItemOutcome> nodeOutcomes, long inputIndex,
         LineageOutcomeReason outcomeReason, int retryCount)
@@ -242,6 +284,26 @@ internal readonly struct LineageNodeOutcomeWriter
     public ILineageSink? Sink => _node?.Sink;
 
     /// <summary>
+    ///     Gets the logger for problems with the node's lineage.
+    /// </summary>
+    public ILogger Logger => _node?.Logger ?? NullLogger.Instance;
+
+    /// <summary>
+    ///     Gets how many input items the node has been given, or null when nobody counts them.
+    /// </summary>
+    public long? InputsRead => _node?.InputsRead;
+
+    /// <summary>
+    ///     Starts <see cref="InputsRead" /> at zero.
+    /// </summary>
+    public void StartCountingInputs() => _node?.StartCountingInputs();
+
+    /// <summary>
+    ///     Counts an input item. Call it just before the node is given the item, so an output is never ahead of the count.
+    /// </summary>
+    public void CountInput() => _node?.CountInput();
+
+    /// <summary>
     ///     Reports that the output about to be yielded is the only output of the input item at
     ///     <paramref name="inputIndex" />. Call it just before the <c>yield return</c>. No-op unless the node reports
     ///     provenance.
@@ -272,6 +334,17 @@ internal readonly struct LineageNodeOutcomeWriter
     {
         if (_node is { ReportsProvenance: true })
             _node.Provenance.Enqueue(new LineageProvenance(inputIndex, LineageProvenanceKind.Done, outcome));
+    }
+
+    /// <summary>
+    ///     Reports that the output about to be yielded combines <paramref name="count" /> consecutive input items, starting
+    ///     at <paramref name="firstInputIndex" />, and that they produce nothing more. Call it just before the
+    ///     <c>yield return</c>. No-op unless the node reports provenance.
+    /// </summary>
+    public void ReportMergedOutput(long firstInputIndex, int count)
+    {
+        if (_node is { ReportsProvenance: true })
+            _node.Provenance.Enqueue(new LineageProvenance(firstInputIndex, LineageProvenanceKind.MergedOutput, Count: count));
     }
 
     /// <summary>

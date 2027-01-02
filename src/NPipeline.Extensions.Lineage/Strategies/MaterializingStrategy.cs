@@ -33,8 +33,10 @@ internal sealed class MaterializingStrategy<TIn, TOut> : LineageMappingStrategyB
             outputs.Add(op);
         }
 
-        foreach (var packet in MapMaterialized(inputs, outputs, nodeId, pipelineId, pipelineName, cardinality, options, lineageMapperType,
-                     mapperInstance, lineage))
+        var recorder = new LineageRecorder(nodeId, pipelineId, pipelineName, options, lineage.Sink);
+
+        await foreach (var packet in MapMaterialized(inputs, outputs, recorder, nodeId, cardinality, options, mapperInstance, lineage, ct)
+                           .ConfigureAwait(false))
         {
             yield return packet;
         }

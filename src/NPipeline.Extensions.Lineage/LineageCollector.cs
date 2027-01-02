@@ -30,7 +30,7 @@ public sealed class LineageCollector : ILineageCollector
     {
         ArgumentNullException.ThrowIfNull(sourceNodeId);
 
-        var correlationId = Guid.NewGuid();
+        var correlationId = LineageId.New();
         var traversalPath = ImmutableArray.Create(sourceNodeId);
 
         _ = _lineageTrails.TryAdd(correlationId, new CorrelationTrail(correlationId, traversalPath));

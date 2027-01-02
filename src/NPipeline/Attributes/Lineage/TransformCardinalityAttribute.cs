@@ -1,9 +1,9 @@
 namespace NPipeline.Attributes.Lineage;
 
 /// <summary>
-///     Describes the logical cardinality of a transformation for lineage purposes.
-///     This is advisory; current lineage mapping only enforces OneToOne and can skip
-///     mismatch warnings for declared non-OneToOne transforms.
+///     Describes how many outputs a transformation makes from how many inputs, for lineage purposes.
+///     It decides how lineage matches outputs to inputs when the node does not report that itself. It never changes what
+///     the node delivers.
 /// </summary>
 public enum TransformCardinality
 {
@@ -38,8 +38,9 @@ public enum TransformCardinality
 }
 
 /// <summary>
-///     Apply to transform nodes to declare non One-to-One behavior so the lineage
-///     mismatch detector can suppress warnings (until advanced mapping is implemented).
+///     Apply to transform nodes that do not make one output from each input, so lineage does not pair outputs with inputs
+///     by position, or warn when their numbers differ. To say which inputs each output came from, use an
+///     <see cref="NPipeline.Lineage.ILineageMapper" />.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class TransformCardinalityAttribute(TransformCardinality cardinality) : Attribute

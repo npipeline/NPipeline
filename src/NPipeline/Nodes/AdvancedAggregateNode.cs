@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using NPipeline.Configuration;
 using NPipeline.DataFlow.Timestamping;
 using NPipeline.DataFlow.Windowing;
+using NPipeline.Execution.Lineage;
 using NPipeline.Pipeline;
 using NPipeline.Utils;
 
@@ -31,7 +32,7 @@ namespace NPipeline.Nodes;
 /// <typeparam name="TKey">The type of the key used for grouping. Must be not-null.</typeparam>
 /// <typeparam name="TAccumulate">The type of the accumulator value.</typeparam>
 /// <typeparam name="TResult">The type of the aggregation result.</typeparam>
-public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : IAggregateNode<TIn, TResult> where TKey : notnull
+public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : IAggregateNode<TIn, TResult>, ILineageMergeNode where TKey : notnull
 {
     private readonly TimeSpan _maxOutOfOrderness;
     private readonly TimestampExtractor<TIn>? _timestampExtractor;
@@ -63,7 +64,19 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
     public IAsyncEnumerable<TResult> AggregateAsync(IAsyncEnumerable<TIn> input, PipelineContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(input);
-        return AggregateStreamAsync(input, cancellationToken);
+        return AggregateStreamAsync(input, context is null ? null : MergeLineage.For(this, context), cancellationToken);
+    }
+
+    bool ILineageMergeNode.ReportsLineage
+    {
+        get
+        {
+            // A subclass can implement the interface again, and then the outputs need not be the ones reported here.
+            Func<IAsyncEnumerable<TIn>, PipelineContext, CancellationToken, IAsyncEnumerable<TResult>> aggregate =
+                ((IAggregateNode<TIn, TResult>)this).AggregateAsync;
+
+            return aggregate.Method.DeclaringType == typeof(AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult>);
+        }
     }
 
     /// <summary>
@@ -115,9 +128,13 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
     /// <returns>The current number of active windows.</returns>
     public int GetActiveWindowCount() => (int)Interlocked.Read(ref _activeGroups);
 
-    private async IAsyncEnumerable<TResult> AggregateStreamAsync(IAsyncEnumerable<TIn> input,
+    private async IAsyncEnumerable<TResult> AggregateStreamAsync(IAsyncEnumerable<TIn> input, MergeLineage? lineage,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var groupLineage = lineage is null
+            ? null
+            : new GroupLineage<TKey>(lineage);
+
         // All state is local to one execution, so a node retry or a second run starts clean.
         var windows = new Dictionary<IWindow, Dictionary<TKey, TAccumulate>>();
         var expiry = new PriorityQueue<IWindow, DateTimeOffset>();
@@ -168,7 +185,10 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
                 }
 
                 if (!landedInLiveWindow)
+                {
                     _ = Interlocked.Increment(ref _lateItemsDropped);
+                    groupLineage?.ReportLate();
+                }
 
                 // The watermark is re-evaluated on every item: the check is a subtraction, a comparison and a queue
                 // peek, so throttling it on the wall clock saved nothing and held every window of a fast replay.
@@ -187,6 +207,7 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
                     foreach (var (groupKey, accumulator) in groups)
                     {
                         ReleaseGroup();
+                        groupLineage?.ReportOutput(closing, groupKey);
                         yield return GetResult(groupKey, closing, accumulator);
                     }
                 }
@@ -201,6 +222,7 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
                 foreach (var (groupKey, accumulator) in groups)
                 {
                     ReleaseGroup();
+                    groupLineage?.ReportOutput(closing, groupKey);
                     yield return GetResult(groupKey, closing, accumulator);
                 }
             }
@@ -229,6 +251,7 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
 
             ref var accumulator = ref CollectionsMarshal.GetValueRefOrAddDefault(perKey!, key, out var keyExists);
             accumulator = Accumulate(keyExists ? accumulator! : CreateAccumulator(), item);
+            groupLineage?.Contribute(window, key);
 
             if (!keyExists)
             {

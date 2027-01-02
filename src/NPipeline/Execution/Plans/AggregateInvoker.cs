@@ -4,6 +4,7 @@ using NPipeline.DataFlow.DataStreams;
 using NPipeline.Execution.Caching;
 using NPipeline.Execution.Lineage;
 using NPipeline.Execution.Services;
+using NPipeline.Lineage;
 using NPipeline.Nodes;
 using NPipeline.Observability;
 using NPipeline.Pipeline;
@@ -32,14 +33,15 @@ internal abstract class AggregateInvoker
     public abstract Type NodeInterface { get; }
 
     /// <summary>
-    ///     Starts the aggregation and returns its output, with the lineage of every input item when
-    ///     <paramref name="tracksLineage" /> is set.
+    ///     Starts the aggregation and returns its output. When <paramref name="tracksLineage" /> is set, the output carries its
+    ///     lineage if the node reports it to <paramref name="merge" />, or comes with the lineage of every input item.
     /// </summary>
     public abstract (IDataStream Output, IAsyncEnumerable<object?>? InputLineage) Run(
         INode node,
         string nodeId,
         IDataStream input,
         bool tracksLineage,
+        MergeLineage? merge,
         IAutoObservabilityScope scope,
         PipelineContext context);
 }
@@ -55,10 +57,19 @@ internal sealed class AggregateInvoker<TIn, TResult> : AggregateInvoker
         string nodeId,
         IDataStream input,
         bool tracksLineage,
+        MergeLineage? merge,
         IAutoObservabilityScope scope,
         PipelineContext context)
     {
         var ct = context.CancellationToken;
+        var aggregate = (IAggregateNode<TIn, TResult>)node;
+
+        if (merge is not null)
+        {
+            var tracked = merge.Track(NodeTimingDataStreamWrapper.MeasureInputWait(LineageInput.Read<TIn>(input, ct), scope), ct);
+            return (new DataStream<LineagePacket<TResult>>(merge.Wrap(aggregate.AggregateAsync(tracked, context, ct), ct), $"AggregateResult_{nodeId}"), null);
+        }
+
         IAsyncEnumerable<object?>? lineage = null;
         IAsyncEnumerable<TIn> items;
 
@@ -67,7 +78,7 @@ internal sealed class AggregateInvoker<TIn, TResult> : AggregateInvoker
         else
             items = NodeInputReader.Read<TIn>(input, ct);
 
-        var output = ((IAggregateNode<TIn, TResult>)node).AggregateAsync(NodeTimingDataStreamWrapper.MeasureInputWait(items, scope), context, ct);
+        var output = aggregate.AggregateAsync(NodeTimingDataStreamWrapper.MeasureInputWait(items, scope), context, ct);
         return (new DataStream<TResult>(output, $"AggregateResult_{nodeId}"), lineage);
     }
 }

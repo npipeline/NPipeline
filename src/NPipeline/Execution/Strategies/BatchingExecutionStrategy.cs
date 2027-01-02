@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
+using NPipeline.Execution.Lineage;
 using NPipeline.Nodes;
 using NPipeline.Observability;
 using NPipeline.Pipeline;
@@ -57,7 +58,7 @@ namespace NPipeline.Execution.Strategies;
 /// }
 /// </code>
 /// </example>
-public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecutionStrategy, IReadsInputLazily
+public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecutionStrategy, IReadsInputLazily, ILineageProvenanceStrategy
 {
     private readonly TimeProvider _time;
 
@@ -94,6 +95,8 @@ public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecu
     /// </summary>
     public TimeSpan Timespan { get; }
 
+    bool ILineageProvenanceStrategy.ReportsLineageProvenance(INode node) => true;
+
     /// <inheritdoc />
     /// <remarks>
     ///     This strategy transforms stream from individual items to collections. The output type
@@ -117,7 +120,8 @@ public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecu
 
         var observabilityScope = context.NodeEnvironment.NodeExecutionScopeRegistry.BeginNodeScope(nodeId);
 
-        var batchedStream = BatchWithObservabilityAsync(input, BatchSize, Timespan, _time, observabilityScope, Stopwatch.GetTimestamp(), cancellationToken);
+        var batchedStream = BatchWithObservabilityAsync(input, BatchSize, Timespan, _time, observabilityScope, Stopwatch.GetTimestamp(),
+            context.Lineage.Outcomes.GetWriter(nodeId), cancellationToken);
 
         // The type system is a bit tricky here. We know TOut is IReadOnlyCollection<TIn>,
         // but we need to cast it to satisfy the compiler.
@@ -147,7 +151,8 @@ public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecu
 
         var observabilityScope = context.NodeEnvironment.NodeExecutionScopeRegistry.BeginNodeScope(nodeId);
 
-        var batchedStream = BatchWithObservabilityAsync(input, BatchSize, Timespan, _time, observabilityScope, Stopwatch.GetTimestamp(), cancellationToken);
+        var batchedStream = BatchWithObservabilityAsync(input, BatchSize, Timespan, _time, observabilityScope, Stopwatch.GetTimestamp(),
+            context.Lineage.Outcomes.GetWriter(nodeId), cancellationToken);
 
         // The type system is a bit tricky here. We know TOut is IReadOnlyCollection<TIn>,
         // but we need to cast it to satisfy the compiler.
@@ -167,9 +172,11 @@ public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecu
         TimeProvider time,
         IAutoObservabilityScope observabilityScope,
         long readySince,
+        LineageNodeOutcomeWriter lineage,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var scope = observabilityScope;
+        long batched = 0;
 
         var outputBlock = new OutputBlockTimer(scope, readySince);
         outputBlock.Stop();
@@ -183,6 +190,10 @@ public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecu
         await foreach (var batch in batches.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             scope.IncrementEmitted();
+
+            // Every item read goes into exactly one batch, in the order it was read.
+            lineage.ReportMergedOutput(batched, batch.Count);
+            batched += batch.Count;
             outputBlock.Start();
             yield return batch;
             outputBlock.Stop();

@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
+using NPipeline.Execution.Lineage;
+using NPipeline.Lineage;
 using NPipeline.Nodes;
 using NPipeline.Observability;
 using NPipeline.Pipeline;
@@ -11,8 +13,10 @@ namespace NPipeline.Execution.Strategies;
 /// <summary>
 ///     An execution strategy that flattens a stream of batches into a stream of individual items.
 /// </summary>
-public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExecutionStrategy, IReadsInputLazily
+public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExecutionStrategy, IReadsInputLazily, ILineageProvenanceStrategy
 {
+    bool ILineageProvenanceStrategy.ReportsLineageProvenance(INode node) => true;
+
     /// <inheritdoc />
     public Task<IDataStream<TOut>> ExecuteAsync<TIn, TOut>(
         IDataStream<TIn> input,
@@ -34,7 +38,8 @@ public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExe
                 $"The input for {nameof(UnbatchingExecutionStrategy)} must be an IAsyncEnumerable of IEnumerable<{typeof(TOut).Name}>.");
         }
 
-        var flattenedSource = FlattenWithObservabilityAsync(batchedSource, observabilityScope, Stopwatch.GetTimestamp(), cancellationToken);
+        var flattenedSource = FlattenWithObservabilityAsync(batchedSource, observabilityScope, Stopwatch.GetTimestamp(),
+            context.Lineage.Outcomes.GetWriter(nodeId), cancellationToken);
 
         var outputPipe = new DataStream<TOut>(flattenedSource, input.StreamName);
 
@@ -65,7 +70,8 @@ public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExe
                 $"The input for {nameof(UnbatchingExecutionStrategy)} must be an IAsyncEnumerable of IEnumerable<{typeof(TOut).Name}>.");
         }
 
-        var flattenedSource = FlattenWithObservabilityAsync(batchedSource, observabilityScope, Stopwatch.GetTimestamp(), cancellationToken);
+        var flattenedSource = FlattenWithObservabilityAsync(batchedSource, observabilityScope, Stopwatch.GetTimestamp(),
+            context.Lineage.Outcomes.GetWriter(nodeId), cancellationToken);
 
         var outputPipe = new DataStream<TOut>(flattenedSource, input.StreamName);
 
@@ -80,9 +86,11 @@ public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExe
         IAsyncEnumerable<IEnumerable<T>> batchedSource,
         IAutoObservabilityScope observabilityScope,
         long readySince,
+        LineageNodeOutcomeWriter lineage,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var scope = observabilityScope;
+        long index = 0;
 
         var outputBlock = new OutputBlockTimer(scope, readySince);
         outputBlock.Stop();
@@ -120,6 +128,7 @@ public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExe
             scope.IncrementProcessed();
 
             using var itemEnumerator = batch.GetEnumerator();
+            var emitted = false;
 
             while (true)
             {
@@ -140,10 +149,16 @@ public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExe
 
                 // Track item emitted (each item in the batch)
                 scope.IncrementEmitted();
+                emitted = true;
+                lineage.ReportPartialOutput(index);
                 outputBlock.Start();
                 yield return item;
                 outputBlock.Stop();
             }
+
+            lineage.ReportDone(index++, emitted
+                ? LineageOutcomeReason.Emitted
+                : LineageOutcomeReason.ConsumedWithoutEmission);
         }
     }
 }

@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using NPipeline.ErrorHandling;
+using NPipeline.Execution.Lineage;
+using NPipeline.Lineage;
 using NPipeline.Nodes.Internal;
 using NPipeline.Observability.Logging;
 using NPipeline.Pipeline;
@@ -22,7 +24,7 @@ namespace NPipeline.Nodes;
 /// <typeparam name="TIn1">The type of the data from the first input stream.</typeparam>
 /// <typeparam name="TIn2">The type of the data from the second input stream.</typeparam>
 /// <typeparam name="TOut">The type of the output data after the join.</typeparam>
-public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey, TIn1, TIn2, TOut> where TKey : notnull
+public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey, TIn1, TIn2, TOut>, ILineageMergeNode where TKey : notnull
 {
     /// <summary>
     ///     Gets or sets the type of join to perform. Defaults to <see cref="JoinType.Inner" />.
@@ -120,26 +122,39 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
     protected override IAsyncEnumerable<TOut> ExecuteJoinAsync(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input, PipelineContext context,
         CancellationToken cancellationToken)
     {
+        var lineage = MergeLineage.For(this, context);
+
         // Validated here rather than in the iterators, so a misconfigured join fails before it reads any item.
         if (Cardinality == JoinCardinality.ManyToMany)
         {
             if (DuplicateKeyPolicy != DuplicateKeyPolicy.Drop || MaxMatchedKeys is not null)
                 throw new InvalidOperationException(ErrorMessages.JoinOptionsRequireOneToOne(ResolveNodeId(context), DescribeOneToOneOptions()));
 
-            return ExecuteManyToManyAsync(input, cancellationToken);
+            return lineage is null
+                ? ExecuteManyToManyAsync<UntrackedJoinItem<TIn1>, UntrackedJoinItem<TIn2>>(input, null, cancellationToken)
+                : ExecuteManyToManyAsync<TrackedJoinItem<TIn1>, TrackedJoinItem<TIn2>>(input, lineage, cancellationToken);
         }
 
         if (DuplicateKeyPolicy == DuplicateKeyPolicy.DeadLetter && context.DeadLetterSink is null)
             throw DeadLetterSinkNotConfiguredException.ForDuplicateJoinKeys(ResolveNodeId(context));
 
-        return ExecuteOneToOneAsync(input, context, cancellationToken);
+        return lineage is null
+            ? ExecuteOneToOneAsync<UntrackedJoinItem<TIn1>, UntrackedJoinItem<TIn2>>(input, context, null, cancellationToken)
+            : ExecuteOneToOneAsync<TrackedJoinItem<TIn1>, TrackedJoinItem<TIn2>>(input, context, lineage, cancellationToken);
     }
 
-    private async IAsyncEnumerable<TOut> ExecuteManyToManyAsync(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input,
+    // A subclass that joins in its own way, or changes the outputs of this one, yields outputs that are not reported.
+    bool ILineageMergeNode.ReportsLineage =>
+        ((Func<IAsyncEnumerable<JoinInput<TIn1, TIn2>>, PipelineContext, CancellationToken, IAsyncEnumerable<TOut>>)ExecuteJoinAsync).Method.DeclaringType
+        == typeof(KeyedJoinNode<TKey, TIn1, TIn2, TOut>);
+
+    private async IAsyncEnumerable<TOut> ExecuteManyToManyAsync<TLeft, TRight>(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input, MergeLineage? lineage,
         [EnumeratorCancellation] CancellationToken cancellationToken)
+        where TLeft : struct, IJoinItem<TIn1, TLeft>
+        where TRight : struct, IJoinItem<TIn2, TRight>
     {
-        var left = new JoinSide<TKey, TIn1>();
-        var right = new JoinSide<TKey, TIn2>();
+        var left = new JoinSide<TKey, TLeft>();
+        var right = new JoinSide<TKey, TRight>();
         var emitUnmatchedLeft = JoinType is JoinType.LeftOuter or JoinType.FullOuter;
         var emitUnmatchedRight = JoinType is JoinType.RightOuter or JoinType.FullOuter;
 
@@ -150,7 +165,10 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
             if (item.Side == JoinInputSide.Left)
             {
                 if (item.Left is not { } item1)
+                {
+                    lineage?.ReportEnd(lineage.Current);
                     continue;
+                }
 
                 var key = getKey1(item1);
 
@@ -158,7 +176,12 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
                 if (key is null)
                 {
                     if (emitUnmatchedLeft)
+                    {
+                        lineage?.ReportOutput(lineage.Current);
                         yield return CreateOutputFromLeft(item1);
+                    }
+                    else
+                        lineage?.ReportEnd(lineage.Current);
 
                     continue;
                 }
@@ -171,26 +194,40 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
 
                     for (var i = 0; i < matches.Count; i++)
                     {
-                        yield return CreateOutput(item1, matches[i]);
+                        lineage?.ReportOutput(lineage.Current, matches[i].Source);
+                        yield return CreateOutput(item1, matches[i].Item);
                     }
                 }
 
                 if (CanRetain(left))
-                    left.Add(key, item1, matched);
+                    left.Add(key, TLeft.Create(item1, lineage), matched);
                 else if (!matched && emitUnmatchedLeft)
+                {
+                    lineage?.ReportOutput(lineage.Current);
                     yield return CreateOutputFromLeft(item1);
+                }
+                else
+                    lineage?.ReportEnd(lineage.Current);
             }
             else
             {
                 if (item.Right is not { } item2)
+                {
+                    lineage?.ReportEnd(lineage.Current);
                     continue;
+                }
 
                 var key = getKey2(item2);
 
                 if (key is null)
                 {
                     if (emitUnmatchedRight)
+                    {
+                        lineage?.ReportOutput(lineage.Current);
                         yield return CreateOutputFromRight(item2);
+                    }
+                    else
+                        lineage?.ReportEnd(lineage.Current);
 
                     continue;
                 }
@@ -203,14 +240,20 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
 
                     for (var i = 0; i < matches.Count; i++)
                     {
-                        yield return CreateOutput(matches[i], item2);
+                        lineage?.ReportOutput(lineage.Current, matches[i].Source);
+                        yield return CreateOutput(matches[i].Item, item2);
                     }
                 }
 
                 if (CanRetain(right))
-                    right.Add(key, item2, matched);
+                    right.Add(key, TRight.Create(item2, lineage), matched);
                 else if (!matched && emitUnmatchedRight)
+                {
+                    lineage?.ReportOutput(lineage.Current);
                     yield return CreateOutputFromRight(item2);
+                }
+                else
+                    lineage?.ReportEnd(lineage.Current);
             }
         }
 
@@ -219,29 +262,43 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
         {
             foreach (var unmatchedLeft in left.Unmatched())
             {
-                yield return CreateOutputFromLeft(unmatchedLeft);
+                lineage?.ReportOutput(unmatchedLeft.Source);
+                yield return CreateOutputFromLeft(unmatchedLeft.Item);
             }
+        }
+        else if (lineage is not null)
+        {
+            foreach (var unmatchedLeft in left.Unmatched())
+                lineage.ReportEnd(unmatchedLeft.Source);
         }
 
         if (emitUnmatchedRight)
         {
             foreach (var unmatchedRight in right.Unmatched())
             {
-                yield return CreateOutputFromRight(unmatchedRight);
+                lineage?.ReportOutput(unmatchedRight.Source);
+                yield return CreateOutputFromRight(unmatchedRight.Item);
             }
+        }
+        else if (lineage is not null)
+        {
+            foreach (var unmatchedRight in right.Unmatched())
+                lineage.ReportEnd(unmatchedRight.Source);
         }
     }
 
-    private async IAsyncEnumerable<TOut> ExecuteOneToOneAsync(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input, PipelineContext context,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<TOut> ExecuteOneToOneAsync<TLeft, TRight>(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input, PipelineContext context,
+        MergeLineage? lineage, [EnumeratorCancellation] CancellationToken cancellationToken)
+        where TLeft : struct, IJoinItem<TIn1, TLeft>
+        where TRight : struct, IJoinItem<TIn2, TRight>
     {
-        var left = new JoinSide<TKey, TIn1>();
-        var right = new JoinSide<TKey, TIn2>();
+        var left = new JoinSide<TKey, TLeft>();
+        var right = new JoinSide<TKey, TRight>();
         var matchedKeys = new MatchedKeySet<TKey>(MaxMatchedKeys);
         var emitUnmatchedLeft = JoinType is JoinType.LeftOuter or JoinType.FullOuter;
         var emitUnmatchedRight = JoinType is JoinType.RightOuter or JoinType.FullOuter;
         var policy = DuplicateKeyPolicy;
-        var duplicates = new DuplicateHandler(this, context, policy);
+        var duplicates = new DuplicateHandler(this, context, policy, lineage);
 
         var (getKey1, getKey2) = ResolveKeySelectors();
 
@@ -250,14 +307,22 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
             if (item.Side == JoinInputSide.Left)
             {
                 if (item.Left is not { } item1)
+                {
+                    lineage?.ReportEnd(lineage.Current);
                     continue;
+                }
 
                 var key = getKey1(item1);
 
                 if (key is null)
                 {
                     if (emitUnmatchedLeft)
+                    {
+                        lineage?.ReportOutput(lineage.Current);
                         yield return CreateOutputFromLeft(item1);
+                    }
+                    else
+                        lineage?.ReportEnd(lineage.Current);
 
                     continue;
                 }
@@ -266,7 +331,10 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
                 if (matchedKeys.Contains(key) || left.ContainsKey(key))
                 {
                     if (policy == DuplicateKeyPolicy.EmitAsUnmatched && emitUnmatchedLeft)
+                    {
+                        lineage?.ReportOutput(lineage.Current);
                         yield return CreateOutputFromLeft(item1);
+                    }
                     else
                         await duplicates.HandleAsync(item1!, key, JoinInputSide.Left, cancellationToken).ConfigureAwait(false);
 
@@ -276,24 +344,38 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
                 if (right.TryTake(key, out var match))
                 {
                     matchedKeys.Add(key);
-                    yield return CreateOutput(item1, match);
+                    lineage?.ReportOutput(lineage.Current, match.Source);
+                    yield return CreateOutput(item1, match.Item);
                 }
                 else if (CanRetain(left))
-                    left.Add(key, item1, false);
+                    left.Add(key, TLeft.Create(item1, lineage), false);
                 else if (emitUnmatchedLeft)
+                {
+                    lineage?.ReportOutput(lineage.Current);
                     yield return CreateOutputFromLeft(item1);
+                }
+                else
+                    lineage?.ReportEnd(lineage.Current);
             }
             else
             {
                 if (item.Right is not { } item2)
+                {
+                    lineage?.ReportEnd(lineage.Current);
                     continue;
+                }
 
                 var key = getKey2(item2);
 
                 if (key is null)
                 {
                     if (emitUnmatchedRight)
+                    {
+                        lineage?.ReportOutput(lineage.Current);
                         yield return CreateOutputFromRight(item2);
+                    }
+                    else
+                        lineage?.ReportEnd(lineage.Current);
 
                     continue;
                 }
@@ -301,7 +383,10 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
                 if (matchedKeys.Contains(key) || right.ContainsKey(key))
                 {
                     if (policy == DuplicateKeyPolicy.EmitAsUnmatched && emitUnmatchedRight)
+                    {
+                        lineage?.ReportOutput(lineage.Current);
                         yield return CreateOutputFromRight(item2);
+                    }
                     else
                         await duplicates.HandleAsync(item2!, key, JoinInputSide.Right, cancellationToken).ConfigureAwait(false);
 
@@ -311,12 +396,18 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
                 if (left.TryTake(key, out var match))
                 {
                     matchedKeys.Add(key);
-                    yield return CreateOutput(match, item2);
+                    lineage?.ReportOutput(lineage.Current, match.Source);
+                    yield return CreateOutput(match.Item, item2);
                 }
                 else if (CanRetain(right))
-                    right.Add(key, item2, false);
+                    right.Add(key, TRight.Create(item2, lineage), false);
                 else if (emitUnmatchedRight)
+                {
+                    lineage?.ReportOutput(lineage.Current);
                     yield return CreateOutputFromRight(item2);
+                }
+                else
+                    lineage?.ReportEnd(lineage.Current);
             }
         }
 
@@ -325,16 +416,28 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
         {
             foreach (var unmatchedLeft in left.Unmatched())
             {
-                yield return CreateOutputFromLeft(unmatchedLeft);
+                lineage?.ReportOutput(unmatchedLeft.Source);
+                yield return CreateOutputFromLeft(unmatchedLeft.Item);
             }
+        }
+        else if (lineage is not null)
+        {
+            foreach (var unmatchedLeft in left.Unmatched())
+                lineage.ReportEnd(unmatchedLeft.Source);
         }
 
         if (emitUnmatchedRight)
         {
             foreach (var unmatchedRight in right.Unmatched())
             {
-                yield return CreateOutputFromRight(unmatchedRight);
+                lineage?.ReportOutput(unmatchedRight.Source);
+                yield return CreateOutputFromRight(unmatchedRight.Item);
             }
+        }
+        else if (lineage is not null)
+        {
+            foreach (var unmatchedRight in right.Unmatched())
+                lineage.ReportEnd(unmatchedRight.Source);
         }
     }
 
@@ -376,7 +479,11 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
     /// <summary>
     ///     Drops or dead-letters the duplicates of a one-to-one join run, logging each one at debug level.
     /// </summary>
-    private sealed class DuplicateHandler(KeyedJoinNode<TKey, TIn1, TIn2, TOut> node, PipelineContext context, DuplicateKeyPolicy policy)
+    private sealed class DuplicateHandler(
+        KeyedJoinNode<TKey, TIn1, TIn2, TOut> node,
+        PipelineContext context,
+        DuplicateKeyPolicy policy,
+        MergeLineage? lineage)
     {
         private string? _nodeId;
         private ILogger? _logger;
@@ -396,14 +503,18 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
                 KeyedJoinNodeLogMessages.DuplicateKey(_logger, NodeId, side == JoinInputSide.Left ? "left" : "right", applied.ToString());
 
             if (applied != DuplicateKeyPolicy.DeadLetter)
+            {
+                lineage?.ReportEnd(lineage.Current);
                 return;
+            }
 
             var error = new DuplicateJoinKeyException(NodeId, key, side);
-            var attribution = FailureAttributionResolver.Resolve(error, context, NodeId, 0);
+            var attribution = FailureAttributionResolver.Resolve(error, context, NodeId, 0, lineage?.Current.Envelope?.CorrelationId);
             var envelope = new DeadLetterEnvelope(item, error, attribution);
 
             // Checked non-null when the join started.
             await context.DeadLetterSink!.HandleAsync(envelope, context, cancellationToken).ConfigureAwait(false);
+            lineage?.ReportEnd(lineage.Current, LineageOutcomeReason.DeadLettered);
         }
     }
 }

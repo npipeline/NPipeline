@@ -113,12 +113,14 @@ All retry attempts failed. The `AttemptCount` property shows how many attempts w
 
 ### Lineage materialization cap exceeded
 
-With item-level lineage enabled, a node whose inputs and outputs aren't 1:1 buffered more than
-`LineageOptions.MaterializationCap` items, and `OverflowPolicy` is `LineageOverflowPolicy.Strict`. The node fails with
-an `InvalidOperationException` whose message starts with `[NPipeline.Lineage] Materialization cap exceeded`.
+With item-level lineage enabled, a node had more than `LineageOptions.MaterializationCap` items to match, and
+`OverflowPolicy` is `LineageOverflowPolicy.Strict`. The node fails with an `InvalidOperationException` whose message
+starts with `[NPipeline.Lineage] Materialization cap exceeded`. This affects only nodes you write yourself that declare a
+non-one-to-one `[TransformCardinality]` or an `ILineageMapper`. Built-in nodes report where their outputs came from, so
+lineage doesn't hold their items.
 
-**Fix:** Raise the cap, or use the default `LineageOverflowPolicy.Degrade`, which switches to positional mapping
-instead of failing:
+**Fix:** Raise the cap, or use the default `LineageOverflowPolicy.Degrade`, which delivers every item and pairs the nth
+output with the nth input instead of failing:
 
 ```csharp
 builder.EnableItemLevelLineage(o => o with
@@ -127,6 +129,16 @@ builder.EnableItemLevelLineage(o => o with
     OverflowPolicy = LineageOverflowPolicy.Degrade,
 });
 ```
+
+### Lineage warning: a node read and emitted different numbers of items
+
+With item-level lineage enabled, the `NPipeline.Lineage` logger warns that a node read one number of items and emitted
+another, but lineage expects one output for each input. Every item was delivered. Only the lineage of that node's
+outputs is in doubt: some might have the lineage of another item, or none.
+
+**Fix:** Declare what the node does with `[TransformCardinality]`, or add an `ILineageMapper` that says which inputs each
+output came from. To fail the run instead, set `Strict = true`. For more information, see
+[How outputs are matched to inputs](../extensions/lineage.md#how-outputs-are-matched-to-inputs).
 
 ### DeadLetterQueueCapacityExceeded (NP0502)
 

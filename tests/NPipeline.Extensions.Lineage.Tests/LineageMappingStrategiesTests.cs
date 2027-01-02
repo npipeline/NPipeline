@@ -11,8 +11,7 @@ namespace NPipeline.Extensions.Lineage.Tests;
 
 /// <summary>
 ///     Comprehensive tests for lineage mapping strategies.
-///     Tests StreamingOneToOneStrategy, PositionalStreamingStrategy, MaterializingStrategy,
-///     CapAwareMaterializingStrategy, and LineageMappingHelpers.
+///     Tests StreamingOneToOneStrategy, MaterializingStrategy and CapAwareMaterializingStrategy.
 /// </summary>
 public sealed class LineageMappingStrategiesTests
 {
@@ -190,7 +189,8 @@ public sealed class LineageMappingStrategiesTests
         }
 
         // Assert
-        _ = results.Should().HaveCount(2);
+        _ = results.Select(static p => p.Data).Should().Equal("a", "b", "c");
+        _ = results.Select(static p => p.CorrelationId).Should().OnlyHaveUniqueItems();
     }
 
     [Fact]
@@ -367,80 +367,6 @@ public sealed class LineageMappingStrategiesTests
 
         // Cleanup for isolation
         _outcomes.ClearNode(nodeId);
-    }
-
-    #endregion
-
-    #region PositionalStreamingStrategy Tests
-
-    [Fact]
-    public async Task PositionalStreamingStrategy_OneToOne_Match_EmitsCorrectPackets()
-    {
-        // Arrange
-        var inputPackets = CreatePacketStream(10, 20, 30);
-        var outputData = CreateDataStream(100, 200, 300);
-        ILineageMappingStrategy<int, int> strategy = PositionalStreamingStrategy<int, int>.Instance;
-        var options = CreateOptions();
-
-        // Act
-        List<LineagePacket<int>> results = [];
-
-        await foreach (var packet in strategy.MapAsync(inputPackets, outputData, "test_node", s_pipelineId, null, TransformCardinality.OneToOne, options, null,
-                           null,
-                           _outcomes.GetWriter("test_node"), CancellationToken.None))
-        {
-            results.Add(packet);
-        }
-
-        // Assert
-        _ = results.Should().HaveCount(3);
-        _ = results.Select(p => p.Data).Should().ContainInOrder(100, 200, 300);
-    }
-
-    [Fact]
-    public async Task PositionalStreamingStrategy_MismatchCount_WithOneToOne_Throws()
-    {
-        // Arrange
-        var inputPackets = CreatePacketStream(1, 2, 3);
-        var outputData = CreateDataStream(10, 20);
-        ILineageMappingStrategy<int, int> strategy = PositionalStreamingStrategy<int, int>.Instance;
-        var options = CreateOptions(true);
-
-        // Act & Assert
-        var act = async () =>
-        {
-            await foreach (var _ in strategy.MapAsync(inputPackets, outputData, "test_node", s_pipelineId, null, TransformCardinality.OneToOne, options, null,
-                               null,
-                               _outcomes.GetWriter("test_node"), CancellationToken.None))
-            {
-                // Enumerate to trigger
-            }
-        };
-
-        _ = await act.Should().ThrowAsync<InvalidOperationException>();
-    }
-
-    [Fact]
-    public async Task PositionalStreamingStrategy_EmptyInputs_NoOutput()
-    {
-        // Arrange
-        var inputPackets = CreatePacketStream<int>();
-        var outputData = CreateDataStream<int>();
-        ILineageMappingStrategy<int, int> strategy = PositionalStreamingStrategy<int, int>.Instance;
-        var options = CreateOptions();
-
-        // Act
-        List<LineagePacket<int>> results = [];
-
-        await foreach (var packet in strategy.MapAsync(inputPackets, outputData, "test_node", s_pipelineId, null, TransformCardinality.OneToOne, options, null,
-                           null,
-                           _outcomes.GetWriter("test_node"), CancellationToken.None))
-        {
-            results.Add(packet);
-        }
-
-        // Assert
-        _ = results.Should().BeEmpty();
     }
 
     #endregion
@@ -771,7 +697,7 @@ public sealed class LineageMappingStrategiesTests
 
         // Assert
         // When WarnContinue is used, the strategy should buffer all data and process it
-        _ = results.Should().HaveCountGreaterThanOrEqualTo(99);
+        _ = results.Should().HaveCount(100);
     }
 
     [Fact]
@@ -816,7 +742,6 @@ public sealed class LineageMappingStrategiesTests
         ILineageMappingStrategy<int, string>[] strategies =
         [
             StreamingOneToOneStrategy<int, string>.Instance,
-            PositionalStreamingStrategy<int, string>.Instance,
             MaterializingStrategy<int, string>.Instance,
             CapAwareMaterializingStrategy<int, string>.Instance,
         ];

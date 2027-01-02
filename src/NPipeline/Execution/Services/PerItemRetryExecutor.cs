@@ -157,7 +157,12 @@ internal sealed class PerItemRetryExecutor : IPerItemRetryExecutor
                             throw noSink;
                         }
 
-                        await DispatchDeadLetterAsync(context.DeadLetterSink, item, ex, context, nodeId, retries, cancellationToken).ConfigureAwait(false);
+                        Guid? correlationId = hasLineageIndex && lineageOutcomeWriter.TryGetInput(lineageInputIndex, out var lineage)
+                            ? lineage.CorrelationId
+                            : null;
+
+                        await DispatchDeadLetterAsync(context.DeadLetterSink, item, ex, context, nodeId, retries, correlationId, cancellationToken)
+                            .ConfigureAwait(false);
 
                         RecordLineageOutcome(hasLineageIndex, lineageInputIndex, in lineageOutcomeWriter, context, nodeId, LineageOutcomeReason.DeadLettered,
                             retries);
@@ -290,9 +295,10 @@ internal sealed class PerItemRetryExecutor : IPerItemRetryExecutor
         PipelineContext context,
         string nodeId,
         int retryAttempt,
+        Guid? correlationId,
         CancellationToken cancellationToken)
     {
-        var attribution = FailureAttributionResolver.Resolve(exception, context, nodeId, retryAttempt);
+        var attribution = FailureAttributionResolver.Resolve(exception, context, nodeId, retryAttempt, correlationId);
         var envelope = new DeadLetterEnvelope(failedItem!, exception, attribution);
         await deadLetterSink.HandleAsync(envelope, context, cancellationToken).ConfigureAwait(false);
     }

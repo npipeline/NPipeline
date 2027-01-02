@@ -9,12 +9,12 @@ namespace NPipeline.Lineage;
 public enum LineageOutcomeReason
 {
     /// <summary>
-    ///     The item produced output that continued in the pipeline.
+    ///     The node passed the item on. On a terminal record, the item was split into several, which are items of their own.
     /// </summary>
     Emitted = 0,
 
     /// <summary>
-    ///     The item was consumed by a terminal node with no downstream emission.
+    ///     The item was consumed by a sink, or by a node that used it in no output.
     /// </summary>
     ConsumedWithoutEmission = 1,
 
@@ -39,12 +39,13 @@ public enum LineageOutcomeReason
     DroppedByBackpressure = 5,
 
     /// <summary>
-    ///     The item was emitted by a join operation.
+    ///     The item was made by a join. On a terminal record, the item is part of a join's output.
     /// </summary>
     Joined = 6,
 
     /// <summary>
-    ///     The item was emitted by an aggregate operation.
+    ///     The item was made by an aggregate or a batch. On a terminal record, the item is part of an aggregate's output or a
+    ///     batch.
     /// </summary>
     Aggregated = 7,
 }
@@ -52,19 +53,27 @@ public enum LineageOutcomeReason
 /// <summary>
 ///     A lineage event record for a specific correlation at a specific node.
 /// </summary>
-/// <param name="CorrelationId">Source-assigned correlation identifier.</param>
+/// <param name="CorrelationId">
+///     Identifies the item for as long as it stays one item. It is assigned at the source, or at the node that split the item
+///     off another or made it from several.
+/// </param>
 /// <param name="NodeId">Node identifier where this record was produced.</param>
 /// <param name="PipelineId">Pipeline identity for the current run.</param>
 /// <param name="OutcomeReason">Outcome reason for this record.</param>
-/// <param name="IsTerminal">True when this record represents a terminal outcome for the correlation at this branch.</param>
+/// <param name="IsTerminal">
+///     True when the item ended here. An item sent down several branches has a terminal record for each.
+/// </param>
 /// <param name="TraversalPath">Qualified traversal path known at record time.</param>
 /// <param name="PipelineName">Optional pipeline name.</param>
 /// <param name="TimestampUtc">UTC timestamp for record creation.</param>
 /// <param name="RetryCount">Optional retry count associated with this outcome.</param>
-/// <param name="ContributorCorrelationIds">Optional contributing correlation ids for many-to-one mappings.</param>
+/// <param name="ContributorCorrelationIds">
+///     The ids of the items this one was made from: the item it was split off, or the ones a join, an aggregate or a batch
+///     combined. Only those whose lineage is collected are listed.
+/// </param>
 /// <param name="ContributorInputIndices">Optional contributing input indices for mapper/materialized mappings.</param>
-/// <param name="InputContributorCount">Optional count of contributing inputs.</param>
-/// <param name="OutputEmissionCount">Optional count of outputs emitted by the contributor(s).</param>
+/// <param name="InputContributorCount">How many items this one was made from, whether or not they are all listed.</param>
+/// <param name="OutputEmissionCount">How many outputs the item has in this node, or null when that is not known.</param>
 /// <param name="Cardinality">Observed cardinality at this hop.</param>
 /// <param name="InputSnapshot">Optional input snapshot.</param>
 /// <param name="OutputSnapshot">Optional output snapshot.</param>

@@ -97,10 +97,16 @@ After each run, a `PipelineLineageReport` is generated — no `EnableItemLevelLi
 
 When enabled with `EnableItemLevelLineage()`, each item gets a unique correlation ID:
 
-- **Source record** - which node produced the item
-- **Transform records** - each transformation the item passed through
-- **Sink/terminal record** - where the item was consumed
+- **Transform records** - each node the item passed through
+- **Final record** - where the item ended, and why: a sink consumed it, it was filtered out or dead-lettered, or it became
+  part of other items
 - **Error records** - if the item failed processing
+
+An item that is split, joined, aggregated, or batched ends there. The items made from it have IDs of their own, and list
+the IDs they came from in `ContributorCorrelationIds`. For the rules, see
+[Item identity](../extensions/lineage.md#item-identity).
+
+A dead-lettered item's envelope has the same ID in `Attribution.CorrelationId`, so you can look up how the item got there.
 
 ## Configuration
 
@@ -133,6 +139,7 @@ builder.EnableItemLevelLineage(options => options with
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `SampleEvery` | `100` | Track lineage for every Nth item (1 = all items) |
+| `SampleFirst` | `0` | Also track this many of the first items of each source |
 | `DeterministicSampling` | `true` | Hash-based (reproducible) vs random (representative) |
 
 **Sampling rate guidelines:**
@@ -160,13 +167,14 @@ builder.EnableItemLevelLineage(options => options with
 
 ### Overflow Policies
 
-When the `MaterializationCap` is reached:
+When the `MaterializationCap` is reached, the policy decides how the rest of the node's items are matched. Only `Strict`
+stops the run; the others deliver every item:
 
 | Policy | Behavior | Use When |
 |--------|----------|----------|
-| `Degrade` (default) | Switches to streaming positional mapping | Production - graceful degradation |
+| `Degrade` (default) | Pairs the nth output with the nth input, as they arrive | Production - graceful degradation |
 | `Strict` | Throws immediately | Memory limits are critical |
-| `WarnContinue` | Logs a warning and continues | Development / debugging |
+| `WarnContinue` | Logs a warning and keeps every item in memory | Development / debugging |
 
 ### Backpressure
 
@@ -179,9 +187,10 @@ cap-aware mapping may read `MaterializationCap + AdapterBufferSize` ahead. A map
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `EnsurePerInputTerminalRecord` | `true` | Guarantee a terminal record per input |
+| `EnsurePerInputTerminalRecord` | `true` | Write a final record for every tracked item |
 | `EmitBackpressureDropRecords` | `true` | Emit records when items are dropped by backpressure |
-| `IncludeContributorCorrelationIds` | `true` | Include contributor IDs in join/aggregate records |
+| `IncludeContributorCorrelationIds` | `true` | List contributor IDs on items made from several others |
+| `MaxContributorsPerRecord` | `100` | Maximum contributor IDs on one record (0 = no limit). All contributors are still counted |
 | `EmitIntermediateNodeRecords` | `true` | Emit records for intermediate (non-terminal) nodes |
 
 ## Custom Lineage Sinks

@@ -6,6 +6,7 @@ using NPipeline.Configuration;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
 using NPipeline.Execution.Caching;
+using NPipeline.Execution.Lineage;
 using NPipeline.Graph;
 using NPipeline.Graph.PipelineDelegates;
 using NPipeline.Pipeline;
@@ -15,7 +16,7 @@ namespace NPipeline.Lineage;
 /// <summary>
 ///     Provides services for managing item-level lineage throughout a pipeline execution.
 /// </summary>
-public sealed class LineageService : ILineage
+public sealed class LineageService : ILineage, IMergeLineageModule
 {
     private const int SmallMaterializationThreshold = 256;
     private static readonly DefaultLineageAdapterBuilder AdapterBuilder = new();
@@ -35,8 +36,8 @@ public sealed class LineageService : ILineage
 
     private static readonly ConcurrentDictionary<Type, Func<IDataStream, string, Guid, string?, LineageOptions?, IDataStream>> WrapSourceDelegates = new();
 
-    private static readonly ConcurrentDictionary<Type, Func<object, IAsyncEnumerable<object?>, string, Guid, string?, LineageOptions?,
-        LineageOutcomeReason, Type?, CancellationToken, object>> WrapNodeOutputsFromInputDelegates = new();
+    private static readonly ConcurrentDictionary<Type, Func<IDataStream, IAsyncEnumerable<object?>, string, Guid, string?, LineageOptions?,
+        LineageOutcomeReason, Type?, ILineageSink?, CancellationToken, IDataStream>> WrapMergedOutputDelegates = new();
 
     private static readonly ConcurrentDictionary<Type, ILineageMapper> MapperInstances = new();
 
@@ -115,15 +116,29 @@ public sealed class LineageService : ILineage
         LineageOptions? options,
         LineageOutcomeReason outcome,
         Type? lineageMapperType = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        WrapMergedOutput(output, inputLineageContext, currentNodeId, pipelineId, pipelineName, options, outcome, lineageMapperType, null, ct);
+
+    IDataStream IMergeLineageModule.WrapMergedOutput(IDataStream output, IAsyncEnumerable<object?> inputLineage, string nodeId, Guid pipelineId,
+        string? pipelineName, LineageOptions? options, LineageOutcomeReason contributed, Type? lineageMapperType, ILineageSink? sink,
+        CancellationToken cancellationToken) =>
+        WrapMergedOutput(output, inputLineage, nodeId, pipelineId, pipelineName, options, contributed, lineageMapperType, sink, cancellationToken);
+
+    MergeLineage IMergeLineageModule.BeginMerge(string nodeId, Guid pipelineId, string? pipelineName, LineageOptions? options,
+        LineageOutcomeReason contributed, ILineageSink? sink) =>
+        new RecordedMergeLineage(new LineageRecorder(nodeId, pipelineId, pipelineName, options, sink), contributed, LineageRecorder.MaxContributors(options));
+
+    private static IDataStream WrapMergedOutput(IDataStream output, IAsyncEnumerable<object?> inputLineage, string nodeId, Guid pipelineId,
+        string? pipelineName, LineageOptions? options, LineageOutcomeReason contributed, Type? mapperType, ILineageSink? sink,
+        CancellationToken cancellationToken)
     {
         var outType = output.GetDataType();
-        var wrapDel = CollectibleAwareCache.GetOrAdd(WrapNodeOutputsFromInputDelegates, outType, outType.IsCollectible, static t => BuildWrapNodeOutputFromInputDelegate(t));
 
-        // A stream of T implements IAsyncEnumerable<T>, which is what the delegate casts it to.
-        var wrappedStream = wrapDel(output, inputLineageContext, currentNodeId, pipelineId, pipelineName, options, outcome, lineageMapperType, ct);
-        var lineagePipeType = typeof(DataStream<>).MakeGenericType(typeof(LineagePacket<>).MakeGenericType(outType));
-        return (IDataStream)Activator.CreateInstance(lineagePipeType, wrappedStream, $"LineageMapped_{currentNodeId}")!;
+        var wrap = CollectibleAwareCache.GetOrAdd(WrapMergedOutputDelegates, outType, outType.IsCollectible, static t =>
+            CreateGenericDelegate<Func<IDataStream, IAsyncEnumerable<object?>, string, Guid, string?, LineageOptions?, LineageOutcomeReason, Type?,
+                ILineageSink?, CancellationToken, IDataStream>>(nameof(WrapMergedOutputGeneric), t));
+
+        return wrap(output, inputLineage, nodeId, pipelineId, pipelineName, options, contributed, mapperType, sink, cancellationToken);
     }
 
     private static TDelegate CreateGenericDelegate<TDelegate>(string methodName, Type dataType)
@@ -145,474 +160,171 @@ public sealed class LineageService : ILineage
 
         async IAsyncEnumerable<LineagePacket<T>> WrapStream([EnumeratorCancellation] CancellationToken cancellationToken)
         {
+            ImmutableArray<string> path = [$"{pipelineId:N}::{nodeId}"];
+            long index = 0;
+
             await foreach (var item in sourcePipe.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                var correlationId = Guid.NewGuid();
-                var collect = ShouldCollect(correlationId, options);
+                var correlationId = LineageId.New();
 
-                yield return new LineagePacket<T>(item, correlationId, [$"{pipelineId:N}::{nodeId}"])
+                yield return new LineagePacket<T>(item, correlationId, path)
                 {
-                    Collect = collect,
+                    Collect = LineageSampling.IsSampled(correlationId, index++, options),
                 };
             }
         }
     }
 
-    private static bool ShouldCollect(Guid correlationId, LineageOptions? options) => LineageSampling.IsSampled(correlationId, options);
+    private static IDataStream WrapMergedOutputGeneric<T>(IDataStream output, IAsyncEnumerable<object?> inputLineage, string nodeId, Guid pipelineId,
+        string? pipelineName, LineageOptions? options, LineageOutcomeReason contributed, Type? mapperType, ILineageSink? sink,
+        CancellationToken cancellationToken) =>
+        new DataStream<LineagePacket<T>>(
+            MapMergedOutput((IAsyncEnumerable<T>)output, inputLineage, new LineageRecorder(nodeId, pipelineId, pipelineName, options, sink), nodeId, options,
+                contributed, ResolveMapper(mapperType), cancellationToken),
+            $"LineageMapped_{nodeId}");
 
-    private static Func<object, IAsyncEnumerable<object?>, string, Guid, string?, LineageOptions?, LineageOutcomeReason, Type?, CancellationToken, object>
-        BuildWrapNodeOutputFromInputDelegate(Type outType) =>
-        CreateGenericDelegate<Func<object, IAsyncEnumerable<object?>, string, Guid, string?, LineageOptions?, LineageOutcomeReason, Type?,
-            CancellationToken, object>>(nameof(WrapUntypedNodeOutputsFromInputLineage), outType);
-
-    private static object WrapUntypedNodeOutputsFromInputLineage<T>(object output, IAsyncEnumerable<object?> inputLineageContext, string nodeId,
-        Guid pipelineId, string? pipelineName, LineageOptions? options, LineageOutcomeReason outcome, Type? mapperType, CancellationToken ct) =>
-        WrapNodeOutputsFromInputLineageGeneric((IAsyncEnumerable<T>)output, inputLineageContext, nodeId, pipelineId, pipelineName, options, outcome,
-            mapperType, ct);
-
-    private static async IAsyncEnumerable<LineagePacket<TOut>> WrapNodeOutputsFromInputLineageGeneric<TOut>(
+    /// <summary>
+    ///     Maps the outputs of a join or an aggregate that does not report what it made them from.
+    /// </summary>
+    /// <remarks>
+    ///     All that is known is what went in and what came out. A declared mapper says how they relate. Without one, every
+    ///     input is taken to be part of every output, unless there are as many of one as of the other.
+    /// </remarks>
+    private static async IAsyncEnumerable<LineagePacket<TOut>> MapMergedOutput<TOut>(
         IAsyncEnumerable<TOut> output,
-        IAsyncEnumerable<object?> inputLineageContext,
-        string currentNodeId,
-        Guid pipelineId,
-        string? pipelineName,
+        IAsyncEnumerable<object?> inputLineage,
+        LineageRecorder recorder,
+        string nodeId,
         LineageOptions? options,
-        LineageOutcomeReason outcome,
-        Type? mapperType,
-        [EnumeratorCancellation] CancellationToken ct = default)
+        LineageOutcomeReason contributed,
+        ILineageMapper? mapper,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var inputEntries = new List<InputLineageEntry>();
+        var inputs = new List<object?>();
 
-        await foreach (var inputContext in inputLineageContext.WithCancellation(ct).ConfigureAwait(false))
+        await foreach (var input in inputLineage.WithCancellation(cancellationToken).ConfigureAwait(false))
+            inputs.Add(input);
+
+        var maxContributors = LineageRecorder.MaxContributors(options);
+
+        // Every output with all of the inputs as its contributors shares the one description of them.
+        LineageContributors? allInputs = null;
+
+        if (mapper is null && !ShouldMaterialize(inputs.Count, options))
         {
-            inputEntries.Add(ToInputLineageEntry(inputContext));
-        }
+            await EndInputsAsync(null).ConfigureAwait(false);
+            var outputIndex = 0L;
 
-        var mapper = ResolveMapper(mapperType);
-        var shouldMaterializeOutputs = mapper is not null || ShouldMaterializeJoinAggregate(inputEntries.Count, outcome, options);
-
-        if (shouldMaterializeOutputs)
-        {
-            var outputs = new List<TOut>();
-
-            await foreach (var item in output.WithCancellation(ct).ConfigureAwait(false))
-            {
-                outputs.Add(item);
-            }
-
-            var mapperRecords = mapper is null
-                ? null
-                : BuildMapperRecords(inputEntries, outputs, mapper, currentNodeId);
-
-            foreach (var packet in MapMaterializedNodeOutputs(inputEntries, outputs, mapperRecords, currentNodeId, pipelineId, pipelineName, options,
-                         outcome))
-            {
-                yield return packet;
-            }
+            await foreach (var item in output.WithCancellation(cancellationToken).ConfigureAwait(false))
+                yield return recorder.Merge(item, outputIndex++, AllInputs(), contributed);
 
             yield break;
         }
 
-        var contributorCount = inputEntries.Count;
+        var outputs = new List<TOut>();
 
-        int[] representativeIndices = contributorCount > 0
-            ? [0]
+        await foreach (var item in output.WithCancellation(cancellationToken).ConfigureAwait(false))
+            outputs.Add(item);
+
+        var contributorsByOutput = mapper is not null
+            ? MapContributors(inputs, outputs, mapper, nodeId)
             : [];
 
-        await foreach (var outputItem in output.WithCancellation(ct).ConfigureAwait(false))
+        var outputsByInput = new int[inputs.Count];
+        var outputsOfAll = 0;
+
+        for (var i = 0; i < outputs.Count; i++)
         {
-            var packet = BuildPacketFromContributors(outputItem, inputEntries, representativeIndices, contributorCount, currentNodeId, pipelineId,
-                pipelineName, options, outcome, null);
-
-            yield return packet;
-        }
-    }
-
-    private static bool ShouldMaterializeJoinAggregate(int inputCount, LineageOutcomeReason outcome, LineageOptions? options)
-    {
-        if (outcome is not LineageOutcomeReason.Joined and not LineageOutcomeReason.Aggregated)
-            return false;
-
-        var cap = options?.MaterializationCap;
-
-        return cap is > 0
-            ? inputCount <= cap.Value
-            : inputCount <= SmallMaterializationThreshold;
-    }
-
-    private static Dictionary<int, int[]> BuildMapperRecords<TOut>(
-        IReadOnlyList<InputLineageEntry> inputs,
-        IReadOnlyList<TOut> outputs,
-        ILineageMapper mapper,
-        string nodeId)
-    {
-        List<object> mapperInputs = [];
-
-        foreach (var input in inputs)
-        {
-            mapperInputs.Add((input.OriginalPacket ?? input.Data)!);
-        }
-
-        List<object> mapperOutputs = [];
-
-        foreach (var output in outputs)
-        {
-            mapperOutputs.Add(output!);
-        }
-
-        var mapping = mapper.MapInputToOutputs(mapperInputs, mapperOutputs, new LineageMappingContext(nodeId));
-        var records = new Dictionary<int, int[]>();
-
-        foreach (var record in mapping.Records)
-        {
-            var normalized = record.InputIndices
-                .Where(i => i >= 0 && i < inputs.Count)
-                .Distinct()
-                .OrderBy(i => i)
-                .ToArray();
-
-            records[record.OutputIndex] = normalized;
-        }
-
-        return records;
-    }
-
-    private static IEnumerable<LineagePacket<TOut>> MapMaterializedNodeOutputs<TOut>(
-        IReadOnlyList<InputLineageEntry> inputs,
-        IReadOnlyList<TOut> outputs,
-        IReadOnlyDictionary<int, int[]>? mapperRecords,
-        string currentNodeId,
-        Guid pipelineId,
-        string? pipelineName,
-        LineageOptions? options,
-        LineageOutcomeReason outcome)
-    {
-        var inputCount = inputs.Count;
-        var outputCount = outputs.Count;
-
-        var allInputIndices = inputCount > 0
-            ? Enumerable.Range(0, inputCount).ToArray()
-            : [];
-
-        var contributorByOutput = new (int[] ContributorIndices, int ContributorCount)[outputCount];
-        var outputCountByInput = new Dictionary<int, int>();
-
-        for (var outputIndex = 0; outputIndex < outputCount; outputIndex++)
-        {
-            int[] contributorIndices;
-            int contributorCount;
-
-            if (mapperRecords is not null && mapperRecords.TryGetValue(outputIndex, out var mapped))
+            if (ContributorsOf(i) is not { } indices)
             {
-                contributorIndices = mapped;
-                contributorCount = mapped.Length;
-            }
-            else if (inputCount > 0 && inputCount == outputCount)
-            {
-                contributorIndices = [outputIndex];
-                contributorCount = 1;
-            }
-            else if (inputCount > 0)
-            {
-                contributorIndices = allInputIndices;
-                contributorCount = inputCount;
-            }
-            else
-            {
-                contributorIndices = [];
-                contributorCount = 0;
+                outputsOfAll++;
+                continue;
             }
 
-            contributorByOutput[outputIndex] = (contributorIndices, contributorCount);
+            foreach (var index in indices)
+                outputsByInput[index]++;
+        }
 
-            foreach (var contributorIndex in contributorIndices)
+        for (var i = 0; i < outputsByInput.Length; i++)
+            outputsByInput[i] += outputsOfAll;
+
+        await EndInputsAsync(outputsByInput).ConfigureAwait(false);
+        var commonCountOfAll = CommonCount(Enumerable.Range(0, inputs.Count), outputsByInput);
+
+        for (var i = 0; i < outputs.Count; i++)
+        {
+            yield return ContributorsOf(i) is { } indices
+                ? recorder.Merge(outputs[i], i, Describe(indices), contributed, emissionCount: CommonCount(indices, outputsByInput))
+                : recorder.Merge(outputs[i], i, AllInputs(), contributed, emissionCount: commonCountOfAll);
+        }
+
+        // Null when every input is taken to be a contributor.
+        int[]? ContributorsOf(int index) => contributorsByOutput.TryGetValue(index, out var mapped)
+            ? mapped
+            : inputs.Count == outputs.Count
+                ? [index]
+                : null;
+
+        LineageContributors AllInputs() => allInputs ??= Describe(Enumerable.Range(0, inputs.Count));
+
+        LineageContributors Describe(IEnumerable<int> indices)
+        {
+            var contributors = new LineageContributors(maxContributors);
+
+            foreach (var index in indices)
+                contributors.Add(inputs[index] as ILineageEnvelope, index);
+
+            return contributors;
+        }
+
+        async ValueTask EndInputsAsync(int[]? emissionCounts)
+        {
+            for (var i = 0; i < inputs.Count; i++)
             {
-                if (contributorIndex < 0 || contributorIndex >= inputCount)
+                if (inputs[i] is not ILineageEnvelope input)
                     continue;
 
-                outputCountByInput[contributorIndex] = outputCountByInput.TryGetValue(contributorIndex, out var count)
-                    ? count + 1
-                    : 1;
+                var count = emissionCounts?[i];
+
+                await recorder.EndAsync(input, count == 0
+                    ? LineageOutcomeReason.ConsumedWithoutEmission
+                    : contributed, null, count, cancellationToken).ConfigureAwait(false);
             }
-        }
-
-        for (var outputIndex = 0; outputIndex < outputCount; outputIndex++)
-        {
-            var (contributorIndices, contributorCount) = contributorByOutput[outputIndex];
-            var outputEmissionCount = ResolveOutputEmissionCount(contributorIndices, outputCountByInput, inputCount);
-
-            yield return BuildPacketFromContributors(outputs[outputIndex], inputs, contributorIndices, contributorCount, currentNodeId, pipelineId,
-                pipelineName, options, outcome, outputEmissionCount);
         }
     }
 
-    private static int? ResolveOutputEmissionCount(
-        IReadOnlyList<int> contributorIndices,
-        IReadOnlyDictionary<int, int> outputCountByInput,
-        int inputCount)
+    private static bool ShouldMaterialize(int inputCount, LineageOptions? options) =>
+        inputCount <= (options?.MaterializationCap is > 0 and var cap
+            ? cap
+            : SmallMaterializationThreshold);
+
+    private static Dictionary<int, int[]> MapContributors<TOut>(List<object?> inputs, List<TOut> outputs, ILineageMapper mapper, string nodeId)
     {
-        if (contributorIndices.Count == 0)
-            return null;
+        var mapping = mapper.MapInputToOutputs([.. inputs.Select(static input => input!)], [.. outputs.Select(static output => (object)output!)],
+            new LineageMappingContext(nodeId));
 
-        int? resolved = null;
+        var contributors = new Dictionary<int, int[]>();
 
-        foreach (var contributorIndex in contributorIndices)
+        foreach (var record in mapping.Records)
+            contributors[record.OutputIndex] = [.. record.InputIndices.Where(i => i >= 0 && i < inputs.Count).Distinct().Order()];
+
+        return contributors;
+    }
+
+    /// <summary>
+    ///     How many outputs each of an output's contributors is part of, or null when one number doesn't fit them all.
+    /// </summary>
+    private static int? CommonCount(IEnumerable<int> contributors, int[] outputsByInput)
+    {
+        int? common = null;
+
+        foreach (var index in contributors)
         {
-            if (contributorIndex < 0 || contributorIndex >= inputCount)
-                continue;
-
-            if (!outputCountByInput.TryGetValue(contributorIndex, out var contributorOutputCount))
-                continue;
-
-            if (resolved is null)
-            {
-                resolved = contributorOutputCount;
-                continue;
-            }
-
-            if (resolved.Value != contributorOutputCount)
-            {
-                // A single scalar cannot represent conflicting fan-out counts across contributors.
+            if ((common ??= outputsByInput[index]) != outputsByInput[index])
                 return null;
-            }
         }
 
-        return resolved;
-    }
-
-    private static LineagePacket<TOut> BuildPacketFromContributors<TOut>(
-        TOut outputData,
-        IReadOnlyList<InputLineageEntry> inputs,
-        IReadOnlyList<int> contributorIndices,
-        int contributorCount,
-        string currentNodeId,
-        Guid pipelineId,
-        string? pipelineName,
-        LineageOptions? options,
-        LineageOutcomeReason outcome,
-        int? outputEmissionCount)
-    {
-        if (contributorIndices.Count == 0 || contributorCount <= 0)
-            return CreateFreshPacket(outputData, currentNodeId, pipelineId, pipelineName, options, outcome, 0, null, outputEmissionCount);
-
-        List<InputLineageEntry> lineageContributors = [];
-
-        foreach (var contributorIndex in contributorIndices)
-        {
-            if (contributorIndex < 0 || contributorIndex >= inputs.Count)
-                continue;
-
-            var entry = inputs[contributorIndex];
-
-            if (entry.HasLineage)
-                lineageContributors.Add(entry);
-        }
-
-        if (lineageContributors.Count == 0)
-        {
-            return CreateFreshPacket(outputData, currentNodeId, pipelineId, pipelineName, options, outcome, contributorCount, contributorIndices,
-                outputEmissionCount);
-        }
-
-        var representative = lineageContributors[0];
-        var traversalPath = MergeTraversalPath(lineageContributors).Add(QualifyNodeId(currentNodeId, pipelineId));
-
-        var lineageRecords = representative.LineageRecords;
-
-        IReadOnlyList<Guid>? contributorCorrelationIds = null;
-
-        if (options?.IncludeContributorCorrelationIds == true && contributorIndices.Count > 0)
-        {
-            contributorCorrelationIds = contributorIndices
-                .Where(index => index >= 0 && index < inputs.Count)
-                .Select(index => inputs[index].CorrelationId)
-                .Distinct()
-                .OrderBy(static id => id)
-                .ToArray();
-        }
-
-        if (representative.Collect)
-        {
-            lineageRecords = AppendOutcomeHop(
-                lineageRecords,
-                representative.CorrelationId,
-                traversalPath,
-                currentNodeId,
-                pipelineId,
-                pipelineName,
-                options,
-                outcome,
-                contributorCount,
-                contributorIndices,
-                contributorCorrelationIds,
-                outputEmissionCount,
-                representative.Data,
-                outputData);
-        }
-
-        return new LineagePacket<TOut>(outputData!, representative.CorrelationId, traversalPath)
-        {
-            Collect = representative.Collect,
-            LineageRecords = lineageRecords,
-        };
-    }
-
-    private static LineagePacket<TOut> CreateFreshPacket<TOut>(
-        TOut outputData,
-        string currentNodeId,
-        Guid pipelineId,
-        string? pipelineName,
-        LineageOptions? options,
-        LineageOutcomeReason outcome,
-        int contributorCount,
-        IReadOnlyList<int>? contributorIndices,
-        int? outputEmissionCount)
-    {
-        var correlationId = Guid.NewGuid();
-        var collect = ShouldCollect(correlationId, options);
-        var traversalPath = ImmutableArray.Create(QualifyNodeId(currentNodeId, pipelineId));
-
-        var lineageRecords = ImmutableArray<LineageRecord>.Empty;
-
-        if (collect)
-        {
-            lineageRecords = AppendOutcomeHop(
-                lineageRecords,
-                correlationId,
-                traversalPath,
-                currentNodeId,
-                pipelineId,
-                pipelineName,
-                options,
-                outcome,
-                contributorCount,
-                contributorIndices,
-                null,
-                outputEmissionCount,
-                null,
-                outputData);
-        }
-
-        return new LineagePacket<TOut>(outputData!, correlationId, traversalPath)
-        {
-            Collect = collect,
-            LineageRecords = lineageRecords,
-        };
-    }
-
-    private static ImmutableArray<LineageRecord> AppendOutcomeHop(
-        ImmutableArray<LineageRecord> existing,
-        Guid correlationId,
-        IReadOnlyList<string> traversalPath,
-        string nodeId,
-        Guid pipelineId,
-        string? pipelineName,
-        LineageOptions? options,
-        LineageOutcomeReason outcome,
-        int contributorCount,
-        IReadOnlyList<int>? contributorIndices,
-        IReadOnlyList<Guid>? contributorCorrelationIds,
-        int? outputEmissionCount,
-        object? inputSnapshot,
-        object? outputSnapshot)
-    {
-        var cap = options is not null && options.MaxHopRecordsPerItem > 0
-            ? options.MaxHopRecordsPerItem
-            : int.MaxValue;
-
-        if (existing.Length >= cap)
-            return existing;
-
-        var truncated = existing.Length + 1 >= cap;
-
-        var cardinality = contributorCount switch
-        {
-            <= 0 => ObservedCardinality.Zero,
-            1 => ObservedCardinality.One,
-            _ => ObservedCardinality.Many,
-        };
-
-        int? contributorField = options?.CaptureObservedCardinality == false
-            ? null
-            : contributorCount;
-
-        var outputEmissionField = options?.CaptureObservedCardinality == false
-            ? null
-            : outputEmissionCount;
-
-        var ancestryField = options?.CaptureAncestryMapping == true
-            ? contributorIndices
-            : null;
-
-        var record = new LineageRecord(
-            correlationId,
-            nodeId,
-            pipelineId,
-            outcome,
-            false,
-            traversalPath,
-            pipelineName,
-            DateTimeOffset.UtcNow,
-            null,
-            contributorCorrelationIds,
-            ancestryField,
-            contributorField,
-            outputEmissionField,
-            cardinality,
-            SnapshotValue(inputSnapshot, options),
-            SnapshotValue(outputSnapshot, options),
-            options?.RedactData == true
-                ? null
-                : outputSnapshot ?? inputSnapshot)
-        {
-            Truncated = truncated,
-        }.Normalize();
-
-        return existing.Add(record);
-    }
-
-    private static ImmutableArray<string> MergeTraversalPath(IReadOnlyList<InputLineageEntry> contributors)
-    {
-        var first = contributors[0].TraversalPath;
-
-        if (contributors.Count == 1)
-            return first;
-
-        // Appending to the ImmutableArray directly would copy the whole array per segment, so the merge
-        // accumulates in a builder and freezes once.
-        var seen = new HashSet<string>(first, StringComparer.Ordinal);
-        var merged = ImmutableArray.CreateBuilder<string>(first.Length);
-        merged.AddRange(first);
-
-        for (var i = 1; i < contributors.Count; i++)
-        {
-            foreach (var segment in contributors[i].TraversalPath)
-            {
-                if (seen.Add(segment))
-                    merged.Add(segment);
-            }
-        }
-
-        return merged.DrainToImmutable();
-    }
-
-    private static string QualifyNodeId(string nodeId, Guid pipelineId) => $"{pipelineId:N}::{nodeId}";
-
-    private static InputLineageEntry ToInputLineageEntry(object? context)
-    {
-        if (context is ILineageEnvelope envelope)
-        {
-            return new InputLineageEntry(
-                envelope.Data,
-                envelope.CorrelationId,
-                envelope.TraversalPath,
-                envelope.LineageRecords,
-                envelope.Collect,
-                true,
-                context);
-        }
-
-        return new InputLineageEntry(context, Guid.Empty, [], [], true, false, null);
+        return common;
     }
 
     private static ILineageMapper? ResolveMapper(Type? mapperType)
@@ -622,15 +334,4 @@ public sealed class LineageService : ILineage
 
         return CollectibleAwareCache.GetOrAdd(MapperInstances, mapperType, mapperType.IsCollectible, static t => (ILineageMapper)Activator.CreateInstance(t)!);
     }
-
-    private static object? SnapshotValue(object? value, LineageOptions? options) => LineageMappingStrategyBase.SnapshotValue(value, options);
-
-    private sealed record InputLineageEntry(
-        object? Data,
-        Guid CorrelationId,
-        ImmutableArray<string> TraversalPath,
-        ImmutableArray<LineageRecord> LineageRecords,
-        bool Collect,
-        bool HasLineage,
-        object? OriginalPacket);
 }

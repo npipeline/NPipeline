@@ -79,10 +79,9 @@ var pages = builder.AddSelectMany(
 
 Each item's results are yielded as they are produced, so a selector returning a lazy sequence stays lazy.
 
-> **Note:** With item-level lineage enabled, both nodes declare their cardinality (`OneToZeroOrOne` and `OneToMany`),
-> so the lineage mismatch detector stays quiet. Declaring a non-1:1 cardinality does mean lineage falls back to a
-> materializing mapping strategy for that node — set `LineageOptions.MaterializationCap` if that matters for your
-> stream sizes.
+> **Note:** With item-level lineage enabled, both nodes report which input each output came from, so neither holds your
+> stream in memory. An item that passes a filter keeps its correlation ID. Each item from `AddSelectMany` gets an ID of its
+> own and names the item it came from.
 
 ## Lambda Sinks
 

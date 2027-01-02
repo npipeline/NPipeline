@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using NPipeline.Attributes.Lineage;
 using NPipeline.Configuration;
@@ -20,10 +19,7 @@ internal sealed class CapAwareMaterializingStrategy<TIn, TOut> : LineageMappingS
         LineageNodeOutcomeWriter lineage,
         [EnumeratorCancellation] CancellationToken ct)
     {
-        var cap = options?.MaterializationCap;
-        var policy = options?.OverflowPolicy ?? LineageOverflowPolicy.Degrade;
-
-        if (cap is null || cap <= 0)
+        if (options?.MaterializationCap is not (> 0 and var cap))
         {
             await foreach (var pkt in MaterializingStrategy<TIn, TOut>.Instance
                                .MapAsync(inputStream, outputStream, nodeId, pipelineId, pipelineName, cardinality, options, lineageMapperType,
@@ -35,125 +31,73 @@ internal sealed class CapAwareMaterializingStrategy<TIn, TOut> : LineageMappingS
             yield break;
         }
 
-        var inBuf = new List<LineagePacket<TIn>>(cap.Value);
-        var outBuf = new List<TOut>(cap.Value);
-        var inEnum = inputStream.GetAsyncEnumerator(ct);
-        var outEnum = outputStream.GetAsyncEnumerator(ct);
-        var inMore = await FillUpToCap(inEnum, inBuf, cap.Value).ConfigureAwait(false);
-        var outMore = await FillUpToCap(outEnum, outBuf, cap.Value).ConfigureAwait(false);
-        var overflow = inMore || outMore;
+        var inputs = new BufferedStream<LineagePacket<TIn>>(inputStream.GetAsyncEnumerator(ct));
+        await using var inputsScope = inputs.ConfigureAwait(false);
+        var outputs = new BufferedStream<TOut>(outputStream.GetAsyncEnumerator(ct));
+        await using var outputsScope = outputs.ConfigureAwait(false);
 
-        if (!overflow)
+        await inputs.FillAsync(cap).ConfigureAwait(false);
+        await outputs.FillAsync(cap).ConfigureAwait(false);
+
+        var recorder = new LineageRecorder(nodeId, pipelineId, pipelineName, options, lineage.Sink);
+
+        if (inputs.Buffer.Count > cap || outputs.Buffer.Count > cap)
         {
-            await inEnum.DisposeAsync().ConfigureAwait(false);
-            await outEnum.DisposeAsync().ConfigureAwait(false);
+            if (options.OverflowPolicy == LineageOverflowPolicy.Strict)
+                throw new InvalidOperationException($"[NPipeline.Lineage] Materialization cap exceeded for node '{nodeId}' (cap={cap}).");
 
-            foreach (var packet in MapMaterialized(inBuf, outBuf, nodeId, pipelineId, pipelineName, cardinality, options, lineageMapperType,
-                         mapperInstance, lineage))
+            options.OnMismatch?.Invoke(new LineageMismatchContext(nodeId, inputs.Buffer.Count, outputs.Buffer.Count, [], [], []));
+
+            if (options.WarnOnMismatch)
+                LineageMappingLogMessages.CapExceeded(lineage.Logger, nodeId, cap, options.OverflowPolicy.ToString());
+
+            if (options.OverflowPolicy == LineageOverflowPolicy.Degrade)
             {
-                yield return packet;
+                await foreach (var packet in MapByPosition(inputs.ReadAllAsync(), outputs.ReadAllAsync(), recorder, nodeId, cardinality, options, lineage, ct)
+                                   .ConfigureAwait(false))
+                {
+                    yield return packet;
+                }
+
+                yield break;
             }
 
-            yield break;
+            await inputs.FillAsync(int.MaxValue).ConfigureAwait(false);
+            await outputs.FillAsync(int.MaxValue).ConfigureAwait(false);
         }
 
-        if (policy == LineageOverflowPolicy.Strict)
-        {
-            await inEnum.DisposeAsync().ConfigureAwait(false);
-            await outEnum.DisposeAsync().ConfigureAwait(false);
-            throw new InvalidOperationException($"[NPipeline.Lineage] Materialization cap exceeded for node '{nodeId}' (cap={cap}).");
-        }
-
-        options?.OnMismatch?.Invoke(new LineageMismatchContext(nodeId, inBuf.Count, outBuf.Count, [], [], []));
-
-        if (options?.WarnOnMismatch == true)
-            Trace.TraceWarning($"[NPipeline.Lineage] Node {nodeId} materialization cap exceeded (cap={cap}). Switching to positional streaming mapping.");
-
-        if (policy == LineageOverflowPolicy.WarnContinue)
-        {
-            while (await inEnum.MoveNextAsync().ConfigureAwait(false))
-            {
-                inBuf.Add(inEnum.Current);
-            }
-
-            while (await outEnum.MoveNextAsync().ConfigureAwait(false))
-            {
-                outBuf.Add(outEnum.Current);
-            }
-
-            await inEnum.DisposeAsync().ConfigureAwait(false);
-            await outEnum.DisposeAsync().ConfigureAwait(false);
-
-            foreach (var packet in MapMaterialized(inBuf, outBuf, nodeId, pipelineId, pipelineName, cardinality, options, lineageMapperType,
-                         mapperInstance, lineage))
-            {
-                yield return packet;
-            }
-
-            yield break;
-        }
-
-        // Degrade path: positional streaming, include buffered items + remainder
-        await foreach (var packet in PositionalStreamingMap(InputAll(ct), OutputAll(ct), nodeId, pipelineId, pipelineName, cardinality, options, lineage, ct)
+        await foreach (var packet in MapMaterialized(inputs.Buffer, outputs.Buffer, recorder, nodeId, cardinality, options, mapperInstance, lineage, ct)
                            .ConfigureAwait(false))
         {
             yield return packet;
         }
+    }
 
-        yield break;
+    /// <summary>
+    ///     A stream that can be read ahead into a buffer and then read from the start.
+    /// </summary>
+    private sealed class BufferedStream<T>(IAsyncEnumerator<T> source) : IAsyncDisposable
+    {
+        public List<T> Buffer { get; } = [];
 
-        async IAsyncEnumerable<LineagePacket<TIn>> InputAll([EnumeratorCancellation] CancellationToken token)
+        public ValueTask DisposeAsync() => source.DisposeAsync();
+
+        /// <summary>
+        ///     Buffers up to one item more than <paramref name="cap" />, which shows that there are more without losing it.
+        /// </summary>
+        public async ValueTask FillAsync(int cap)
         {
-            foreach (var it in inBuf)
-            {
-                yield return it;
-            }
-
-            if (inMore)
-            {
-                yield return inEnum.Current;
-
-                while (await inEnum.MoveNextAsync().ConfigureAwait(false))
-                {
-                    yield return inEnum.Current;
-                }
-            }
-
-            await inEnum.DisposeAsync().ConfigureAwait(false);
+            while (Buffer.Count <= cap && await source.MoveNextAsync().ConfigureAwait(false))
+                Buffer.Add(source.Current);
         }
 
-        async IAsyncEnumerable<TOut> OutputAll([EnumeratorCancellation] CancellationToken token)
+        public async IAsyncEnumerable<T> ReadAllAsync()
         {
-            foreach (var ot in outBuf)
-            {
-                yield return ot;
-            }
+            foreach (var item in Buffer)
+                yield return item;
 
-            if (outMore)
-            {
-                yield return outEnum.Current;
-
-                while (await outEnum.MoveNextAsync().ConfigureAwait(false))
-                {
-                    yield return outEnum.Current;
-                }
-            }
-
-            await outEnum.DisposeAsync().ConfigureAwait(false);
-        }
-
-        static async Task<bool> FillUpToCap<TItem>(IAsyncEnumerator<TItem> e, List<TItem> buf, int capValue)
-        {
-            while (buf.Count < capValue)
-            {
-                if (!await e.MoveNextAsync().ConfigureAwait(false))
-                    return false;
-
-                buf.Add(e.Current);
-            }
-
-            var hasMore = await e.MoveNextAsync().ConfigureAwait(false);
-            return hasMore;
+            while (await source.MoveNextAsync().ConfigureAwait(false))
+                yield return source.Current;
         }
     }
 }

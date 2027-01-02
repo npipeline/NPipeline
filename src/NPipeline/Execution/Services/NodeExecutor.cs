@@ -1,5 +1,6 @@
 using NPipeline.Configuration;
 using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using NPipeline.Attributes.Lineage;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
@@ -117,7 +118,8 @@ public sealed class NodeExecutor(
             // declared mapper wins in the adapter, so the strategy's provenance reports are not used in that case, and
             // claiming them would leave the strategy's Inputs and Outcomes without the Forget that releases them.
             context.Lineage.Outcomes.BeginNode(plan.NodeId,
-                LineageProvenanceSupport.Reports(strategy, instance) && nodeDef.LineageMapperType is null, context.Lineage.LineageSink);
+                LineageProvenanceSupport.Reports(strategy, instance) && nodeDef.LineageMapperType is null, context.Lineage.LineageSink,
+                context.Observability.LoggerFactory.CreateLogger(LineageProvenanceSupport.LogCategory));
 
             var (unwrapped, rewrap) = adapter(input, plan.NodeId, context, nodeDef.DeclaredCardinality ?? TransformCardinality.OneToOne,
                 graph.Lineage.LineageOptions);
@@ -178,9 +180,11 @@ public sealed class NodeExecutor(
                 (side == JoinInputSide.Left ? left : right).Add(input);
             }
 
+            var merge = BeginMerge(graph, context, nodeDef, instance, LineageOutcomeReason.Joined);
+
             var (output, inputLineage) = plan.Join!.Run(instance, plan.NodeId, left, right,
-                graph.ExecutionOptions.NodeOptions.Get<MergeOptions>(plan.NodeId)?.Capacity, graph.Lineage.ItemLevelLineageEnabled, observabilityScope,
-                context);
+                graph.ExecutionOptions.NodeOptions.Get<MergeOptions>(plan.NodeId)?.Capacity, graph.Lineage.ItemLevelLineageEnabled, merge,
+                observabilityScope, context);
 
             PublishOutput(plan, graph, context, nodeOutputs, nodeInstances, nodeDef, output, inputLineage, LineageOutcomeReason.Joined,
                 observabilityScope);
@@ -212,14 +216,39 @@ public sealed class NodeExecutor(
 
         input = NodeItemCounting.Wrap(input, observabilityScope, NodeItemCount.Processed, ownsScope: false);
 
-        var (output, inputLineage) = plan.Aggregate!.Run(instance, plan.NodeId, input, graph.Lineage.ItemLevelLineageEnabled, observabilityScope, context);
+        var merge = BeginMerge(graph, context, nodeDef, instance, LineageOutcomeReason.Aggregated);
+
+        var (output, inputLineage) = plan.Aggregate!.Run(instance, plan.NodeId, input, graph.Lineage.ItemLevelLineageEnabled, merge, observabilityScope,
+            context);
 
         PublishOutput(plan, graph, context, nodeOutputs, nodeInstances, nodeDef, output, inputLineage, LineageOutcomeReason.Aggregated, observabilityScope);
     }
 
     /// <summary>
-    ///     Continues the lineage of a join's or an aggregate's inputs on its output, counts the output, and makes it available
-    ///     to the nodes downstream.
+    ///     Starts the lineage a join or an aggregate reports to. Null when the run has no lineage, or when this node's has to
+    ///     be worked out from all of its inputs instead: it doesn't report, or a mapper declared on it says how they relate.
+    /// </summary>
+    private MergeLineage? BeginMerge(PipelineGraph graph, PipelineContext context, NodeDefinition nodeDef, INode instance, LineageOutcomeReason contributed)
+    {
+        // The node finds the lineage by its own id, so one that is registered under another id could not report to it.
+        if (!graph.Lineage.ItemLevelLineageEnabled
+            || lineage is not IMergeLineageModule module
+            || nodeDef.LineageMapperType is not null
+            || instance is not ILineageMergeNode { ReportsLineage: true }
+            || !context.NodeEnvironment.TryGetNodeId(instance, out var nodeId)
+            || nodeId != nodeDef.Id)
+            return null;
+
+        var merge = module.BeginMerge(nodeId, context.RunIdentity.PipelineId, context.RunIdentity.PipelineName, graph.Lineage.LineageOptions, contributed,
+            context.Lineage.LineageSink);
+
+        context.Lineage.Outcomes.BeginMerge(nodeId, merge);
+        return merge;
+    }
+
+    /// <summary>
+    ///     Continues the lineage of a join's or an aggregate's inputs on its output, unless the output carries it already,
+    ///     counts the output, and makes it available to the nodes downstream.
     /// </summary>
     private void PublishOutput(NodeExecutionPlan plan,
         PipelineGraph graph,
@@ -234,16 +263,11 @@ public sealed class NodeExecutor(
     {
         if (inputLineage is not null)
         {
-            output = lineage.WrapNodeOutputFromInputLineage(
-                output,
-                inputLineage,
-                plan.NodeId,
-                context.RunIdentity.PipelineId,
-                context.RunIdentity.PipelineName,
-                graph.Lineage.LineageOptions,
-                outcome,
-                nodeDef.LineageMapperType,
-                context.CancellationToken);
+            output = lineage is IMergeLineageModule module
+                ? module.WrapMergedOutput(output, inputLineage, plan.NodeId, context.RunIdentity.PipelineId, context.RunIdentity.PipelineName,
+                    graph.Lineage.LineageOptions, outcome, nodeDef.LineageMapperType, context.Lineage.LineageSink, context.CancellationToken)
+                : lineage.WrapNodeOutputFromInputLineage(output, inputLineage, plan.NodeId, context.RunIdentity.PipelineId,
+                    context.RunIdentity.PipelineName, graph.Lineage.LineageOptions, outcome, nodeDef.LineageMapperType, context.CancellationToken);
         }
 
         output = NodeItemCounting.Wrap(output, observabilityScope, NodeItemCount.Emitted, ownsScope: true);

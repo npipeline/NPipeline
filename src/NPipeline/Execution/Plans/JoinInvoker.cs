@@ -4,6 +4,7 @@ using NPipeline.DataFlow.DataStreams;
 using NPipeline.Execution.Caching;
 using NPipeline.Execution.Lineage;
 using NPipeline.Execution.Services;
+using NPipeline.Lineage;
 using NPipeline.Nodes;
 using NPipeline.Nodes.Internal;
 using NPipeline.Observability;
@@ -34,8 +35,8 @@ internal abstract class JoinInvoker
     public abstract Type NodeInterface { get; }
 
     /// <summary>
-    ///     Starts the join and returns its output, with the lineage of every input item when
-    ///     <paramref name="tracksLineage" /> is set.
+    ///     Starts the join and returns its output. When <paramref name="tracksLineage" /> is set, the output carries its lineage
+    ///     if the node reports it to <paramref name="merge" />, or comes with the lineage of every input item.
     /// </summary>
     public abstract (IDataStream Output, IAsyncEnumerable<object?>? InputLineage) Run(
         INode node,
@@ -44,6 +45,7 @@ internal abstract class JoinInvoker
         IReadOnlyList<IDataStream> right,
         int? mergeCapacity,
         bool tracksLineage,
+        MergeLineage? merge,
         IAutoObservabilityScope scope,
         PipelineContext context);
 }
@@ -61,6 +63,7 @@ internal sealed class JoinInvoker<TIn1, TIn2, TOut> : JoinInvoker
         IReadOnlyList<IDataStream> right,
         int? mergeCapacity,
         bool tracksLineage,
+        MergeLineage? merge,
         IAutoObservabilityScope scope,
         PipelineContext context)
     {
@@ -70,6 +73,12 @@ internal sealed class JoinInvoker<TIn1, TIn2, TOut> : JoinInvoker
 
         if (node is IInterleavedJoinNode<TIn1, TIn2, TOut> interleaved)
         {
+            if (merge is not null)
+            {
+                var tracked = merge.Track(NodeTimingDataStreamWrapper.MeasureInputWait(InterleaveTracked(left, right, mergeCapacity, ct), scope), ct);
+                return (new DataStream<LineagePacket<TOut>>(merge.Wrap(interleaved.JoinInterleavedAsync(tracked, context, ct), ct), $"JoinResult_{nodeId}"), null);
+            }
+
             IAsyncEnumerable<JoinInput<TIn1, TIn2>> input;
 
             if (tracksLineage)

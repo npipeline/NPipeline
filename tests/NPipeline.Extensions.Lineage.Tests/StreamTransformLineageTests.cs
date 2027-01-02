@@ -51,19 +51,22 @@ public sealed class StreamTransformLineageTests
     }
 
     [Fact]
-    public async Task SelectMany_GivesEveryOutputItsInputsLineage()
+    public async Task SelectMany_LinksEveryOutputToItsInput()
     {
         var lineage = await RunAsync<SelectManyPipeline>();
 
         var correlationOf = lineage.Where(static r => r.NodeId == "tag").ToDictionary(static r => (int)r.Data!, static r => r.CorrelationId);
 
         // Item n * 10 expands into n copies of itself; the item 0 expands into nothing.
-        lineage.Where(static r => r.NodeId == "expand" && r.OutcomeReason == LineageOutcomeReason.Emitted)
-            .Select(static r => ((int)r.Data!, r.CorrelationId))
+        var outputs = lineage.Where(static r => r.NodeId == "expand" && !r.IsTerminal).ToList();
+
+        outputs.Select(static r => ((int)r.Data!, r.ContributorCorrelationIds!.Single()))
             .Should().BeEquivalentTo([
                 (10, correlationOf[10]), (20, correlationOf[20]), (20, correlationOf[20]),
                 (30, correlationOf[30]), (30, correlationOf[30]), (30, correlationOf[30]),
             ]);
+
+        outputs.Select(static r => r.CorrelationId).Should().OnlyHaveUniqueItems().And.NotIntersectWith(correlationOf.Values);
 
         lineage.Should().ContainSingle(static r => r.NodeId == "expand" && r.OutcomeReason == LineageOutcomeReason.ConsumedWithoutEmission)
             .Which.CorrelationId.Should().Be(correlationOf[0]);

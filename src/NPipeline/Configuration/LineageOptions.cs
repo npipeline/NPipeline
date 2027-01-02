@@ -53,6 +53,7 @@ namespace NPipeline.Configuration;
 /// </param>
 /// <param name="SampleEvery">
 ///     Deterministic sampling rate for item-level lineage collection. 1 means all items.
+///     Applied where an item enters the pipeline; an item made from others is collected if any of them is.
 ///     Default is 100 (1/100).
 /// </param>
 /// <param name="DeterministicSampling">
@@ -68,7 +69,8 @@ namespace NPipeline.Configuration;
 ///     Default is 256.
 /// </param>
 /// <param name="EnsurePerInputTerminalRecord">
-///     Ensures each sampled correlation is finalized with at least one terminal lineage record.
+///     Ensures each sampled correlation is finalized with at least one terminal lineage record: at a sink, where it is
+///     split into several items, or where it becomes part of another.
 ///     Default is true.
 /// </param>
 /// <param name="EmitBackpressureDropRecords">
@@ -76,7 +78,8 @@ namespace NPipeline.Configuration;
 ///     Default is true.
 /// </param>
 /// <param name="IncludeContributorCorrelationIds">
-///     Includes contributor correlation IDs on emitted records in many-to-one paths.
+///     Includes contributor correlation IDs on emitted records in many-to-one paths. An item split off another always
+///     names it.
 ///     Default is true.
 /// </param>
 /// <param name="EmitIntermediateNodeRecords">
@@ -87,6 +90,16 @@ namespace NPipeline.Configuration;
 ///     How many items a transform's lineage adapter may read ahead of the transform, when the node's lineage mapping
 ///     streams. Bounds memory and keeps backpressure working with item-level lineage on. Mappings that materialize the
 ///     node's input hold what they need regardless. Values below 1 are treated as 1. Default is 64.
+/// </param>
+/// <param name="SampleFirst">
+///     Collects lineage for this many of the first items of each source, before <paramref name="SampleEvery" /> applies to
+///     the rest, so a short run or the start of a long one always has complete items to look at.
+///     Default is 0.
+/// </param>
+/// <param name="MaxContributorsPerRecord">
+///     Maximum number of inputs listed on the record of an item made from several, such as an aggregate's result. The rest
+///     are still counted in <see cref="NPipeline.Lineage.LineageRecord.InputContributorCount" />. Zero or less is unlimited.
+///     Default is 100.
 /// </param>
 public sealed record LineageOptions(
     bool Strict = false,
@@ -107,7 +120,9 @@ public sealed record LineageOptions(
     bool EmitBackpressureDropRecords = true,
     bool IncludeContributorCorrelationIds = true,
     bool EmitIntermediateNodeRecords = true,
-    int AdapterBufferSize = 64)
+    int AdapterBufferSize = 64,
+    int SampleFirst = 0,
+    int MaxContributorsPerRecord = 100)
 {
     /// <summary>
     ///     Default lineage profile for production throughput.

@@ -14,7 +14,10 @@ namespace NPipeline.Lineage;
 /// </remarks>
 /// <typeparam name="T">The type of the data being carried.</typeparam>
 /// <param name="Data">The actual data item.</param>
-/// <param name="CorrelationId">A unique correlation ID assigned at the source for this item.</param>
+/// <param name="CorrelationId">
+///     Identifies the item for as long as it stays one item. It is assigned at the source, or at the node that split the item
+///     off another or made it from several.
+/// </param>
 /// <param name="TraversalPath">Node IDs it has passed through.</param>
 public sealed record LineagePacket<T>(
     T Data,

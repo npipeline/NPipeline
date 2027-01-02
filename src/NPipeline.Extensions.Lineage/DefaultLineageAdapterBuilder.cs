@@ -58,7 +58,14 @@ internal sealed class DefaultLineageAdapterBuilder
             // when the transform stops reading, or it would stay blocked on a full data channel.
             var pump = new InputPump<TIn>(typedInput, dataChannel.Writer, packetChannel.Writer, nodeLineage, cancellationToken);
 
-            var unwrappedPipe = new DataStream<TIn>(ReadDataAsync(dataChannel.Reader, pump, cancellationToken), $"Unwrapped_{typedInput.StreamName}");
+            // Mapping by position needs to know what the node has read, because the pump reads ahead of it.
+            var countsInputs = strategy is not ProvenanceMappingStrategy<TIn, TOut>;
+
+            if (countsInputs)
+                nodeLineage.StartCountingInputs();
+
+            var unwrappedPipe = new DataStream<TIn>(ReadDataAsync(dataChannel.Reader, pump, nodeLineage, countsInputs, cancellationToken),
+                $"Unwrapped_{typedInput.StreamName}");
 
             return (unwrappedPipe, RewrapFunc);
 
@@ -106,6 +113,8 @@ internal sealed class DefaultLineageAdapterBuilder
         static async IAsyncEnumerable<TIn> ReadDataAsync(
             ChannelReader<TIn> reader,
             InputPump<TIn> pump,
+            LineageNodeOutcomeWriter lineage,
+            bool countsInputs,
             [EnumeratorCancellation] CancellationToken ct = default)
         {
             pump.EnsureStarted();
@@ -113,7 +122,12 @@ internal sealed class DefaultLineageAdapterBuilder
             try
             {
                 await foreach (var item in reader.ReadAllAsync(ct).ConfigureAwait(false))
+                {
+                    if (countsInputs)
+                        lineage.CountInput();
+
                     yield return item;
+                }
             }
             finally
             {
@@ -280,63 +294,11 @@ internal sealed class DefaultLineageAdapterBuilder
 
             async IAsyncEnumerable<TIn> Project(IDataStream<LineagePacket<TIn>> input, [EnumeratorCancellation] CancellationToken token)
             {
-                var terminalCorrelations = new HashSet<Guid>();
-
-                // Packets of the same item share the hop records made before they diverged: a node that emits several
-                // outputs for one input copies its input's records onto each. Each record is emitted once, found by
-                // reference. The table holds its keys weakly, so it keeps no record alive once no packet refers to it.
-                var emittedRecords = new ConditionalWeakTable<LineageRecord, object?>();
+                var recorder = new LineageRecorder(sinkNodeId, pipelineId, pipelineName, options, lineageSink);
 
                 await foreach (var packet in input.WithCancellation(token).ConfigureAwait(false))
                 {
-                    if (lineageSink is not null && packet.Collect)
-                    {
-                        if (options?.EmitIntermediateNodeRecords != false)
-                        {
-                            foreach (var record in packet.LineageRecords)
-                            {
-                                if (emittedRecords.TryAdd(record, null))
-                                    await lineageSink.RecordAsync(record, token).ConfigureAwait(false);
-                            }
-                        }
-
-                        if (options?.EnsurePerInputTerminalRecord != false &&
-                            !packet.LineageRecords.Any(static r => r.IsTerminal) &&
-                            terminalCorrelations.Add(packet.CorrelationId))
-                        {
-                            var finalPath = packet.TraversalPath.Add($"{pipelineId:N}::{sinkNodeId}");
-
-                            var latestRecord = packet.LineageRecords.Length > 0
-                                ? packet.LineageRecords[^1]
-                                : null;
-
-                            var terminalRecord = new LineageRecord(
-                                packet.CorrelationId,
-                                sinkNodeId,
-                                pipelineId,
-                                LineageOutcomeReason.ConsumedWithoutEmission,
-                                true,
-                                finalPath,
-                                pipelineName,
-                                DateTimeOffset.UtcNow,
-                                latestRecord?.RetryCount,
-                                options?.IncludeContributorCorrelationIds == true
-                                    ? latestRecord?.ContributorCorrelationIds ?? [packet.CorrelationId]
-                                    : null,
-                                latestRecord?.ContributorInputIndices,
-                                latestRecord?.InputContributorCount ?? 1,
-                                null,
-                                latestRecord?.Cardinality ?? ObservedCardinality.One,
-                                null,
-                                null,
-                                options?.RedactData == true
-                                    ? null
-                                    : packet.Data).Normalize();
-
-                            await lineageSink.RecordAsync(terminalRecord, token).ConfigureAwait(false);
-                        }
-                    }
-
+                    await recorder.ConsumeAsync(packet, token).ConfigureAwait(false);
                     yield return packet.Data;
                 }
             }

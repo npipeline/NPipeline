@@ -228,21 +228,24 @@ builder.EnableItemLevelLineage(options => options with
 | `Strict` | `bool` | `false` | Throw on lineage mismatch (vs. log a warning). |
 | `WarnOnMismatch` | `bool` | `true` | Log a warning when lineage data is inconsistent. |
 | `OnMismatch` | `Action<LineageMismatchContext>?` | `null` | Custom callback for mismatch events. |
-| `MaterializationCap` | `int?` | `null` | Max items to materialize for lineage tracking. |
-| `OverflowPolicy` | `OverflowPolicy` | `Degrade` | What to do when materialization cap is exceeded. |
+| `MaterializationCap` | `int?` | `null` | Max items held in memory to match a node's outputs to its inputs. Applies only to nodes that declare a non-one-to-one cardinality or an `ILineageMapper` and don't report where their outputs came from. `null` = no limit. |
+| `OverflowPolicy` | `LineageOverflowPolicy` | `Degrade` | What to do when the materialization cap is exceeded. |
 | `CaptureHopTimestamps` | `bool` | `true` | Record per-hop enter/exit timestamps. |
 | `CaptureDecisions` | `bool` | `true` | Record decision outcomes (Emitted, FilteredOut, Joined, etc.). |
 | `CaptureObservedCardinality` | `bool` | `true` | Record Zero/One/Many cardinality and counts. |
 | `CaptureAncestryMapping` | `bool` | `false` | Record full ancestry mapping when materialization allows. |
 | `CaptureHopSnapshots` | `bool` | `false` | Record per-hop input/output snapshots. |
-| `SampleEvery` | `int` | `100` | Deterministic sampling rate (1 in N items). |
+| `SampleEvery` | `int` | `100` | Sampling rate (1 in N items). |
+| `SampleFirst` | `int` | `0` | Also track this many of the first items of each source. |
 | `DeterministicSampling` | `bool` | `true` | Use CorrelationId hashing for consistent sampling. |
 | `RedactData` | `bool` | `true` | Omit actual item payload data in lineage events. |
 | `MaxHopRecordsPerItem` | `int` | `256` | Maximum hop records retained per item. |
-| `EnsurePerInputTerminalRecord` | `bool` | `true` | Ensure a terminal lineage record exists for every input item. |
+| `EnsurePerInputTerminalRecord` | `bool` | `true` | Write a final record for every tracked item, including where it is split or becomes part of another. |
 | `EmitBackpressureDropRecords` | `bool` | `true` | Emit lineage records when items are dropped due to backpressure. |
-| `IncludeContributorCorrelationIds` | `bool` | `true` | Include contributor correlation IDs in many-to-one scenarios. |
+| `IncludeContributorCorrelationIds` | `bool` | `true` | List contributor correlation IDs on items made from several others. An item split off another always names it. |
+| `MaxContributorsPerRecord` | `int` | `100` | Maximum contributors listed on one record. All of them are still counted. Zero or less = no limit. |
 | `EmitIntermediateNodeRecords` | `bool` | `true` | Emit records for non-terminal (intermediate) nodes. |
+| `AdapterBufferSize` | `int` | `64` | How many items lineage may read ahead of a transform. Values below 1 are treated as 1. |
 
 Static members: `LineageOptions.CompleteLineage`
 
