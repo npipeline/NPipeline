@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using AwesomeAssertions;
 using NPipeline.Attributes.Nodes;
@@ -388,20 +389,7 @@ public sealed class LineageIdentityTests
     [InlineData(true)]
     public async Task DeadLetter_CarriesTheIdOfTheItem(bool parallel)
     {
-        var run = await LineageTestRun.RunAsync(builder =>
-        {
-            var source = LineageTestRun.AddItems(builder, Enumerable.Range(0, 50).ToArray(), "source");
-
-            var transform = builder.AddTransform((int n) => n % 10 == 7
-                ? throw new InvalidOperationException("seven")
-                : n, "transform");
-
-            if (parallel)
-                transform.RunParallel(builder, static options => options.MaxDegreeOfParallelism(4));
-
-            builder.AddResiliencePolicy(transform, new DeadLetteringPolicy());
-            builder.Connect(source, transform).Connect(transform, LineageTestRun.AddRecordingSink<int>(builder, "sink"));
-        }, LineageTestRun.Everything);
+        var run = await LineageTestRun.RunAsync(builder => DefineFailingTransform(builder, new DeadLetteringPolicy(), parallel), LineageTestRun.Everything);
 
         ShouldBeSound(run);
 
@@ -423,6 +411,48 @@ public sealed class LineageIdentityTests
         }, null);
 
         run.DeadLetters.Should().ContainSingle().Which.Attribution.CorrelationId.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(ResilienceDecision.Skip, LineageOutcomeReason.FilteredOut, false)]
+    [InlineData(ResilienceDecision.Skip, LineageOutcomeReason.FilteredOut, true)]
+    [InlineData(ResilienceDecision.DeadLetter, LineageOutcomeReason.DeadLettered, false)]
+    public async Task ItemFailure_CarriesTheIdOfTheItem_OnEveryAttempt(ResilienceDecision decision, LineageOutcomeReason expected, bool parallel)
+    {
+        var policy = new RetryOncePolicy(decision);
+
+        var run = await LineageTestRun.RunAsync(builder => DefineFailingTransform(builder, policy, parallel), LineageTestRun.Everything);
+
+        ShouldBeSound(run);
+
+        var ended = run.At("transform").Where(r => r.OutcomeReason == expected)
+            .Select(static r => ((int)r.Data!, (Guid?)r.CorrelationId)).ToList();
+
+        ended.Should().HaveCount(5);
+        policy.Failures.Where(static f => f.Attempt == 1).Select(static f => (f.Item, f.CorrelationId)).Should().BeEquivalentTo(ended);
+        policy.Failures.Where(static f => f.Attempt == 2).Select(static f => (f.Item, f.CorrelationId)).Should().BeEquivalentTo(ended);
+    }
+
+    [Fact]
+    public async Task ItemFailure_CarriesTheIdOfTheItem_WhenItFailsTheRun()
+    {
+        var policy = new RetryOncePolicy(ResilienceDecision.Fail);
+
+        var run = () => LineageTestRun.RunAsync(builder => DefineFailingTransform(builder, policy), LineageTestRun.Everything);
+
+        await run.Should().ThrowAsync<Exception>();
+        policy.Failures.Should().HaveCount(2).And.OnlyContain(static f => f.Item == 7 && f.CorrelationId != null);
+        policy.Failures.Select(static f => f.CorrelationId).Distinct().Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ItemFailure_HasNoId_WithoutLineage()
+    {
+        var policy = new RetryOncePolicy(ResilienceDecision.Skip);
+
+        await LineageTestRun.RunAsync(builder => DefineFailingTransform(builder, policy), null);
+
+        policy.Failures.Should().HaveCount(10).And.OnlyContain(static f => f.CorrelationId == null);
     }
 
     #endregion
@@ -463,6 +493,25 @@ public sealed class LineageIdentityTests
             output.InputContributorCount.Should().Be(expected.Count);
             output.ContributorCorrelationIds!.Select(id => inputs[id]).Should().BeEquivalentTo(expected);
         }
+    }
+
+    /// <summary>
+    ///     Fifty numbers through a transform that always fails on five of them.
+    /// </summary>
+    private static void DefineFailingTransform(PipelineBuilder builder, IResiliencePolicy policy, bool parallel = false)
+    {
+        var source = LineageTestRun.AddItems(builder, Enumerable.Range(0, 50).ToArray(), "source");
+
+        var transform = builder.AddTransform((int n) => n % 10 == 7
+            ? throw new InvalidOperationException("seven")
+            : n, "transform");
+
+        if (parallel)
+            transform.RunParallel(builder, static options => options.MaxDegreeOfParallelism(4));
+
+        builder.WithResilience(transform, static options => options with { ItemRetry = new ItemRetryOptions { MaxRetries = 1 } });
+        builder.AddResiliencePolicy(transform, policy);
+        builder.Connect(source, transform).Connect(transform, LineageTestRun.AddRecordingSink<int>(builder, "sink"));
     }
 
     private static Task<LineageTestRun> RunJoinAsync(Type join, Left[] left, Right[] right) =>
@@ -627,6 +676,20 @@ public sealed class LineageIdentityTests
         IAsyncEnumerable<IReadOnlyList<int>> IAggregateNode<int, IReadOnlyList<int>>.AggregateAsync(IAsyncEnumerable<int> input, PipelineContext context,
             CancellationToken cancellationToken) =>
             AggregateAsync(input, context, cancellationToken).Where(static group => group[0] != 0);
+    }
+
+    private sealed class RetryOncePolicy(ResilienceDecision then) : ResiliencePolicyBase
+    {
+        public ConcurrentQueue<(int Item, int Attempt, Guid? CorrelationId)> Failures { get; } = new();
+
+        public override ValueTask<ResilienceDecision> DecideItemFailureAsync<TIn>(ItemFailure<TIn> failure, CancellationToken cancellationToken)
+        {
+            Failures.Enqueue(((int)(object)failure.Item!, failure.Attempt, failure.CorrelationId));
+
+            return ValueTask.FromResult(failure.Attempt == 1
+                ? ResilienceDecision.Retry
+                : then);
+        }
     }
 
     private sealed class DeadLetteringPolicy : IResiliencePolicy

@@ -115,9 +115,14 @@ internal sealed class PerItemRetryExecutor : IPerItemRetryExecutor
 
                 var policy = context.ExecutionConfiguration.GetResiliencePolicy(nodeId);
 
+                Guid? correlationId = hasLineageIndex && lineageOutcomeWriter.TryGetInput(lineageInputIndex, out var lineage)
+                    ? lineage.CorrelationId
+                    : null;
+
                 var failure = new ItemFailure<TIn>
                 {
                     Item = item,
+                    CorrelationId = correlationId,
                     Node = node,
                     NodeId = nodeId,
                     Exception = ex,
@@ -156,10 +161,6 @@ internal sealed class PerItemRetryExecutor : IPerItemRetryExecutor
 
                             throw noSink;
                         }
-
-                        Guid? correlationId = hasLineageIndex && lineageOutcomeWriter.TryGetInput(lineageInputIndex, out var lineage)
-                            ? lineage.CorrelationId
-                            : null;
 
                         await DispatchDeadLetterAsync(context.DeadLetterSink, item, ex, context, nodeId, retries, correlationId, cancellationToken)
                             .ConfigureAwait(false);

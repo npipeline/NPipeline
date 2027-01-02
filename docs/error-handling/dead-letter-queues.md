@@ -54,7 +54,7 @@ public sealed record NodeFailureAttribution(
 );
 ```
 
-`CorrelationId` is set when [item-level lineage](../extensions/lineage.md) is enabled and a transform or a join dead-lettered the item. It's the ID on the item's lineage records, so you can look up how the item got there.
+`CorrelationId` is set when [item-level lineage](../extensions/lineage.md) is enabled and a transform or a join dead-lettered the item. It's the ID on the item's lineage records, so you can look up how the item got there. An item that lineage sampling didn't select has an ID but no records.
 
 The origin and the decision are usually the same node. They differ when a [composite node](../extensions/composition.md) dead-letters an item because its sub-pipeline failed:
 

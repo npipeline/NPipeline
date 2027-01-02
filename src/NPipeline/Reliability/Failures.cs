@@ -16,6 +16,12 @@ public readonly record struct ItemFailure<TIn>
     public TIn Item { get; init; }
 
     /// <summary>
+    ///     The item's lineage correlation id, or null when item-level lineage is off. It is the same on every attempt, and
+    ///     is the id on the item's dead letter and lineage records.
+    /// </summary>
+    public Guid? CorrelationId { get; init; }
+
+    /// <summary>
     ///     The node that failed.
     /// </summary>
     public required INode Node { get; init; }

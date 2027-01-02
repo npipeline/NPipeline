@@ -65,6 +65,7 @@ are most useful for making a decision:
 | Struct | Property | Description |
 | --- | --- | --- |
 | `ItemFailure<TIn>` | `Item`, `Node`, `NodeId`, `Exception` | The item, the node, and what went wrong. |
+| | `CorrelationId` | The item's [lineage](../extensions/lineage.md#item-identity) ID, the same on every attempt. `null` when item-level lineage is off. |
 | | `Attempt` | The 1-based number of the attempt that failed. |
 | | `MaxRetries` | The node's `ItemRetry.MaxRetries`. |
 | | `IsTransient` | Whether the node's `ItemRetry.Classifier` judged the failure transient. |
