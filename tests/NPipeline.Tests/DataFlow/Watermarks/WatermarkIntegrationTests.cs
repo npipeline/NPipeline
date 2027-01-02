@@ -51,7 +51,7 @@ public sealed class WatermarkIntegrationTests
 
         public override (double, int) Accumulate((double, int) acc, SensorReading item) => (acc.Item1 + item.Value, acc.Item2 + 1);
 
-        public override double GetResult((double, int) acc) => acc.Item1 / acc.Item2;
+        public override double GetResult(string key, IWindow window, (double, int) acc) => acc.Item1 / acc.Item2;
     }
 
     private sealed class SensorSource : SourceNode<SensorReading>

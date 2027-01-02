@@ -115,7 +115,7 @@ Route predicates configured via `ConnectWhen` and `AddRoute` always operate on t
 
 When item-level lineage is enabled, stream items are wrapped in `LineagePacket<T>` at runtime. Before execution starts, `RuntimePipelineBinder` normalizes `RouteOptions<T>` to `RouteOptions<LineagePacket<T>>` once at bind time - rewrapping each predicate to delegate to `packet.Data`. This happens once per run, not once per item.
 
-If you build a `RouteOptions<T>` outside the pipeline builder and register it manually via execution annotations, it is automatically normalized during binding as long as the lineage flag is set correctly. A type mismatch that cannot be resolved at bind time is a hard error with diagnostics.
+If you build a `RouteOptions<T>` outside the pipeline builder and register it yourself with `builder.SetNodeOptions(route, options)`, it is automatically normalized during binding as long as the lineage flag is set correctly. A type mismatch that cannot be resolved at bind time is a hard error with diagnostics.
 
 ## Sample
 

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using NPipeline.Configuration;
 using NPipeline.DataFlow.Timestamping;
 using NPipeline.DataFlow.Windowing;
-using NPipeline.Execution;
+using NPipeline.Pipeline;
 using NPipeline.Utils;
 
 namespace NPipeline.Nodes;
@@ -31,7 +31,7 @@ namespace NPipeline.Nodes;
 /// <typeparam name="TKey">The type of the key used for grouping. Must be not-null.</typeparam>
 /// <typeparam name="TAccumulate">The type of the accumulator value.</typeparam>
 /// <typeparam name="TResult">The type of the aggregation result.</typeparam>
-public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : IAggregateNode, IReadsInputLazily where TKey : notnull
+public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : IAggregateNode<TIn, TResult> where TKey : notnull
 {
     private readonly TimeSpan _maxOutOfOrderness;
     private readonly TimestampExtractor<TIn>? _timestampExtractor;
@@ -60,22 +60,10 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
     }
 
     /// <inheritdoc />
-    public ValueTask<object?> ExecuteAsync(
-        IAsyncEnumerable<object?> inputStream,
-        CancellationToken cancellationToken = default)
+    public IAsyncEnumerable<TResult> AggregateAsync(IAsyncEnumerable<TIn> input, PipelineContext context, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(inputStream);
-        var output = AggregateStreamAsync(inputStream, cancellationToken);
-
-        // IAsyncEnumerable<T> is covariant: a reference-type TResult needs no re-yielding wrapper.
-        return ValueTask.FromResult<object?>(output as IAsyncEnumerable<object?> ?? Box(output, cancellationToken));
-
-        static async IAsyncEnumerable<object?> Box(IAsyncEnumerable<TResult> source,
-            [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await foreach (var item in source.WithCancellation(ct).ConfigureAwait(false))
-                yield return item;
-        }
+        ArgumentNullException.ThrowIfNull(input);
+        return AggregateStreamAsync(input, cancellationToken);
     }
 
     /// <summary>
@@ -100,11 +88,13 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
     public abstract TAccumulate Accumulate(TAccumulate accumulator, TIn item);
 
     /// <summary>
-    ///     Produces the final result from an accumulator.
+    ///     Produces the result of one group in one window, when the window closes.
     /// </summary>
+    /// <param name="key">The key of the group.</param>
+    /// <param name="window">The window the items fell in.</param>
     /// <param name="accumulator">The final accumulator value.</param>
     /// <returns>The aggregation result.</returns>
-    public abstract TResult GetResult(TAccumulate accumulator);
+    public abstract TResult GetResult(TKey key, IWindow window, TAccumulate accumulator);
 
     /// <summary>
     ///     Gets the number of items dropped because every window they belong to had already been emitted when they
@@ -125,7 +115,7 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
     /// <returns>The current number of active windows.</returns>
     public int GetActiveWindowCount() => (int)Interlocked.Read(ref _activeGroups);
 
-    private async IAsyncEnumerable<TResult> AggregateStreamAsync(IAsyncEnumerable<object?> input,
+    private async IAsyncEnumerable<TResult> AggregateStreamAsync(IAsyncEnumerable<TIn> input,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // All state is local to one execution, so a node retry or a second run starts clean.
@@ -144,17 +134,8 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
 
         try
         {
-            await foreach (var obj in input.WithCancellation(cancellationToken).ConfigureAwait(false))
+            await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                TIn item;
-
-                if (obj is TIn typed)
-                    item = typed;
-                else if (obj is null && default(TIn) is null)
-                    item = default!;
-                else
-                    continue;
-
                 var timestamp = TimestampUtils.ResolveEventTime(item, _timestampExtractor);
                 if (timestamp > maxTimestamp)
                     maxTimestamp = timestamp;
@@ -203,10 +184,10 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
                     if (!windows.Remove(closing, out var groups))
                         continue;
 
-                    foreach (var accumulator in groups.Values)
+                    foreach (var (groupKey, accumulator) in groups)
                     {
                         ReleaseGroup();
-                        yield return GetResult(accumulator!);
+                        yield return GetResult(groupKey, closing, accumulator);
                     }
                 }
             }
@@ -217,10 +198,10 @@ public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : I
                 if (!windows.Remove(closing, out var groups))
                     continue;
 
-                foreach (var accumulator in groups.Values)
+                foreach (var (groupKey, accumulator) in groups)
                 {
                     ReleaseGroup();
-                    yield return GetResult(accumulator!);
+                    yield return GetResult(groupKey, closing, accumulator);
                 }
             }
         }

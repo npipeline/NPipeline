@@ -181,8 +181,7 @@ internal sealed class PipelineExecutionOrchestrator : IPipelineExecutionOrchestr
     {
         if (_observabilitySurface is not NullObservabilitySurface ||
             context.RunIdentity.IsNested ||
-            graph.ExecutionOptions.NodeExecutionAnnotations is not { Count: > 0 } annotations ||
-            !annotations.Values.Any(static value => value is ObservabilityOptions))
+            !graph.ExecutionOptions.NodeOptions.Any<ObservabilityOptions>())
             return;
 
         var logger = context.Observability.LoggerFactory.CreateLogger(nameof(PipelineRunner));

@@ -36,11 +36,10 @@ Each branch has its own buffer, which holds up to 1,024 items by default. When a
 
 ```csharp
 using NPipeline.DataFlow.Branching;
-using NPipeline.Execution.Annotations;
 
-builder.SetGlobalAnnotation(ExecutionAnnotationKeys.GlobalBranchingCapacityKey, 256);  // every fan-out node
-builder.WithBranchOptions(orders.Id, new BranchOptions(64));                           // this node only
-builder.WithBranchOptions(orders.Id, new BranchOptions(null));                         // this node only, unbounded
+builder.WithGlobalBranchOptions(new BranchOptions(256));     // every fan-out node
+builder.WithBranchOptions(orders, new BranchOptions(64));    // this node only
+builder.WithBranchOptions(orders, new BranchOptions(null));  // this node only, unbounded
 ```
 
 Use an unbounded buffer when a fast branch must not wait for a slow one and you have the memory for the difference.
@@ -48,7 +47,8 @@ Use an unbounded buffer when a fast branch must not wait for a slow one and you 
 Some nodes can stop reading one branch while they wait for another, and a bounded buffer could then hang the run. If a fan-out node has one of the following nodes anywhere downstream, its buffers stay unbounded and the run logs a warning that names the node:
 
 - A node with several inputs that uses `MergeType.Concatenate` or a custom merge.
-- A node that might read its whole input before it returns: an `IAggregateNode` or `IJoinNode` that isn't built on NPipeline's base classes, or a transform with a custom execution strategy.
+- An `IJoinNode` that isn't built on NPipeline's base classes, because it might read one input to its end before the other.
+- A transform with a custom execution strategy, which might read its whole input before it returns.
 
 If you know that the branches can't get more than a certain number of items apart, set a bound on the fan-out node with `WithBranchOptions`. NPipeline always applies those options as given.
 
@@ -84,19 +84,22 @@ builder.Connect(alertTap, mainTransform);
 A branch executes one or more side-effect handlers for each item, then passes the item through:
 
 ```csharp
-var branch = builder.AddBranch<Order>(async order =>
-{
-    await SendNotificationAsync(order);
-}, "notify-branch");
+// A quick handler
+var branch = builder.AddBranch<Order>(order => LogAsync(order), "log-branch");
 
-// Or with multiple handlers (all execute in parallel)
-var branch = builder.AddBranch<Order>(new Func<Order, Task>[]
+// A handler that can take a while: pass the token on, so that it stops when the run does
+var branch = builder.AddBranch<Order>((order, ct) => SendNotificationAsync(order, ct), "notify-branch");
+
+// Several handlers, which run in parallel for each item
+var branch = builder.AddBranch<Order>(new Func<Order, CancellationToken, Task>[]
 {
-    async order => await LogAsync(order),
-    async order => await NotifyAsync(order),
-    async order => await UpdateMetricsAsync(order),
+    (order, ct) => LogAsync(order, ct),
+    (order, ct) => NotifyAsync(order, ct),
+    (order, ct) => UpdateMetricsAsync(order, ct),
 }, "multi-branch");
 ```
+
+The token is cancelled when the run is cancelled or is stopping after a failure. A handler that doesn't take one runs to its end first.
 
 ### Error Handling in Branches
 
@@ -120,7 +123,7 @@ An item retry runs only the handlers that failed. A node restart runs every hand
 
 | Feature | Tap | Branch |
 |---------|-----|--------|
-| Side channel | Full `ISinkNode<T>` | `Func<T, Task>` handlers |
+| Side channel | Full `ISinkNode<T>` | `Func<T, Task>` or `Func<T, CancellationToken, Task>` handlers |
 | Error isolation | Sink manages its own errors | Configurable via `BranchErrorHandlingMode` |
 | Use when | Sending to a persistent store | Lightweight side effects |
 
@@ -145,7 +148,7 @@ instead of buffering them in memory. Change the bound for every fan-in node, or 
 
 ```csharp
 builder.WithGlobalMergeCapacity(256);          // every node with several inputs
-builder.WithMergeCapacity(sink.Id, 64);        // this node only; overrides the global value
+builder.WithMergeCapacity(sink, 64);           // this node only; overrides the global value
 ```
 
 Joins use the same bound for their two inputs.

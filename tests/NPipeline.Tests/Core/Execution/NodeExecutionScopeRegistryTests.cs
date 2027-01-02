@@ -147,22 +147,15 @@ public sealed class NodeExecutionScopeRegistryTests
     }
 
     [Fact]
-    public void AnnotationsAndRuntimeData_AreManagedThroughRegistry()
+    public void RuntimeAnnotations_AreManagedThroughRegistry()
     {
         // Arrange
         var registry = new NodeExecutionScopeRegistry();
 
         // Act
-        registry.SetNodeExecutionAnnotation("node-1", 42);
         registry.SetRuntimeAnnotation("diag.resilience.node-1.failures", 3);
         registry.SetRuntimeAnnotation("diag.resilience.node-1.consecutive", 2);
         registry.SetRuntimeAnnotation("parallel.metrics::node-1", new object());
-
-        // Assert annotation storage
-        _ = registry.TryGetNodeExecutionAnnotation("node-1", out var annotation).Should().BeTrue();
-        _ = annotation.Should().Be(42);
-        _ = registry.RemoveNodeExecutionAnnotation("node-1").Should().BeTrue();
-        _ = registry.TryGetNodeExecutionAnnotation("node-1", out _).Should().BeFalse();
 
         // Assert runtime storage and prefix enumeration
         _ = registry.TryGetRuntimeAnnotation("diag.resilience.node-1.failures", out var failures).Should().BeTrue();

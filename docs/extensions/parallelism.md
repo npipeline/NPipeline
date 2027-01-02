@@ -219,7 +219,7 @@ stateManager?.MarkNodeCompleted(context.NodeEnvironment.GetNodeId(this), context
 
 ## Validation
 
-NPipeline includes a `ParallelConfigurationRule` that validates parallel settings at build time:
+`ParallelOptions` are checked when the pipeline is validated:
 
 ```csharp
 var result = builder.Validate();

@@ -40,6 +40,11 @@ public sealed record ErrorHandlingConfiguration
     public ImmutableDictionary<string, PipelineResilienceOptions>? NodeResilience { get; init; }
 
     /// <summary>
+    ///     Policies that decide for one node in place of the pipeline's policy, keyed by node id.
+    /// </summary>
+    public ImmutableDictionary<string, IResiliencePolicy>? NodeResiliencePolicies { get; init; }
+
+    /// <summary>
     ///     Creates a new ErrorHandlingConfiguration with default values.
     /// </summary>
     public static ErrorHandlingConfiguration Default => new();

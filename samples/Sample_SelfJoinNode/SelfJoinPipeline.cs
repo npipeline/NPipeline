@@ -18,7 +18,7 @@ namespace Sample_SelfJoinNode;
 ///     This implementation demonstrates advanced NPipeline concepts including:
 ///     - Self-join operations using AddSelfJoin extension method
 ///     - Joining a data stream with itself based on different criteria
-///     - Type-safe wrapper types to handle the "type erasure" issue in joins
+///     - Typed left and right inputs, which tell the two streams apart even though their items have the same type
 ///     - Data enrichment and aggregation patterns
 ///     - Real-time business intelligence generation
 /// </remarks>
@@ -116,7 +116,7 @@ This sample demonstrates NPipeline's self-join functionality using the AddSelfJo
 Key Concepts Demonstrated:
 - Self-join operations: Joining a data stream with itself
 - AddSelfJoin extension method: Convenient API for self-joins
-- Type-safe wrapper types: Handling type erasure in join nodes
+- Typed left and right inputs: Joining two streams of the same type
 - Year-over-year analysis: Comparing data across time periods
 - Data enrichment and aggregation: Building insights from joined data
 
@@ -130,7 +130,7 @@ Pipeline Flow:
 
 Self-Join Mechanics:
 - The same data type (SalesData) is used for both join inputs
-- LeftWrapper<T> and RightWrapper<T> distinguish the inputs internally
+- The join knows each item by the input it arrives on, so the two streams never mix
 - The join key (ProductId) is extracted from both inputs
 - Results are combined into YearOverYearComparison objects
 

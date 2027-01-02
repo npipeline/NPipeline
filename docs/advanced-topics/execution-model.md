@@ -146,7 +146,7 @@ var runner = new PipelineRunnerBuilder()
 
 ## Runtime Contract Normalization
 
-`RuntimePipelineBinder` runs at the start of each execution and writes a `RuntimeNodeStreamContract` for every node into the graph's execution annotations. The contract records:
+`RuntimePipelineBinder` runs at the start of each execution and writes a `RuntimeNodeStreamContract` for every node into the graph's `ExecutionOptions.StreamContracts`. The contract records:
 
 | Field | Description |
 |-------|-------------|
@@ -154,7 +154,7 @@ var runner = new PipelineRunnerBuilder()
 | `EffectiveOutputItemType` | The actual stream item type flowing out (`LineagePacket<T>` when lineage is enabled; `null` for sinks). |
 | `ItemLevelLineageEnabled` | Whether item-level lineage is active for this run. |
 
-The contract is stored under the annotation key `runtime.stream.contract::{nodeId}` and is consumed by `NodeExecutor` to validate inputs before execution. For non-join nodes, all inbound input streams must match `EffectiveInputItemType` - a mismatch is a hard error with assembly-qualified type diagnostics.
+The contracts are keyed by node id and are consumed by `NodeExecutor` to validate inputs before execution. For non-join nodes, all inbound input streams must match `EffectiveInputItemType` - a mismatch is a hard error with assembly-qualified type diagnostics.
 
 ### Route Option Normalization
 

@@ -5,7 +5,6 @@ using NPipeline.Configuration;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
 using NPipeline.DataFlow.Routing;
-using NPipeline.Execution.Annotations;
 using NPipeline.Execution.Services;
 using NPipeline.Graph;
 using NPipeline.Lineage;
@@ -131,8 +130,7 @@ public sealed class DataStreamWrapperServiceRouteOptionsTests
             PreconfiguredNodeInstances = FrozenDictionary<string, INode>.Empty,
             ExecutionOptions = new ExecutionOptionsConfiguration
             {
-                NodeExecutionAnnotations = ImmutableDictionary<string, object>.Empty
-                    .Add(ExecutionAnnotationKeys.RouteOptionsForNode(nodeId), routeOptions),
+                NodeOptions = NodeOptionsCollection.Empty.With(nodeId, routeOptions),
             },
             Lineage = new LineageConfiguration
             {

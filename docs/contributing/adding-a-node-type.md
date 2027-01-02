@@ -16,11 +16,13 @@ This guide walks through adding a new node to the NPipeline framework - from int
 | `ITransformNode<TIn, TOut>` | Maps one item to one output | `TransformAsync(item, context, ct)` → `Task<TOut>` |
 | `IStreamTransformNode<TIn, TOut>` | Transforms the full stream (filtering, batching, windowing) | `TransformAsync(items, context, ct)` → `IAsyncEnumerable<TOut>` |
 | `ISinkNode<TIn>` | Consumes a stream (final destination) | `ConsumeAsync(input, context, ct)` → `Task` |
+| `IAggregateNode<TIn, TResult>` | Reduces a stream to one or more results | `AggregateAsync(input, context, ct)` → `IAsyncEnumerable<TResult>` |
+| `IJoinNode<TIn1, TIn2, TOut>` | Combines two streams of different or equal types | `JoinAsync(left, right, context, ct)` → `IAsyncEnumerable<TOut>` |
 | `ICustomMergeNode<TIn>` | Merges multiple upstream streams | `MergeAsync(pipes, ct)` → `Task<IDataStream<TIn>>` |
 
-For specialized patterns, NPipeline also provides `IAggregateNode`, `IJoinNode`, and base classes like `LookupNode<TIn, TKey, TValue, TOut>` and `KeyedJoinNode<TKey, TIn1, TIn2, TOut>`.
+For common patterns, extend a base class instead: `LookupNode<TIn, TKey, TValue, TOut>`, `KeyedJoinNode<TKey, TIn1, TIn2, TOut>`, `TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut>`, `AggregateNode<TIn, TKey, TResult>`, or `AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult>`.
 
-Prefer the base classes for joins and aggregates. NPipeline can't tell how a direct implementation of `ICustomMergeNode<TIn>`, `IJoinNode`, or `IAggregateNode` reads its input, so it leaves the buffers of every fan-out node upstream of one unbounded. See [Buffering and backpressure](../guides/branching-and-merging.md#buffering-and-backpressure).
+NPipeline can't tell the order in which a direct implementation of `ICustomMergeNode<TIn>` or `IJoinNode<TIn1, TIn2, TOut>` reads its inputs, so it leaves the buffers of every fan-out node upstream of one unbounded. See [Buffering and backpressure](../guides/branching-and-merging.md#buffering-and-backpressure).
 
 ## 2. Extend the Base Class
 

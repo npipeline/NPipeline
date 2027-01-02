@@ -1,12 +1,12 @@
 namespace NPipeline.Execution;
 
 /// <summary>
-///     Marks a node base class or an execution strategy that hands back its output stream without reading any input, and
-///     then reads only as its output is read.
+///     Marks an execution strategy that hands back its output stream without reading any input, or a join base class that
+///     reads both of its inputs together.
 /// </summary>
 /// <remarks>
-///     The contracts of <see cref="IExecutionStrategy" />, <see cref="Nodes.IAggregateNode" /> and
-///     <see cref="Nodes.IJoinNode" /> also allow reading the whole input first, and nothing else tells the two apart before
-///     the node runs. See <see cref="Services.FanOutBuffering" />.
+///     The contract of <see cref="IExecutionStrategy" /> also allows reading the whole input first, and that of
+///     <see cref="Nodes.IJoinNode{TIn1, TIn2, TOut}" /> allows reading one input after the other. Nothing else tells these
+///     apart before the node runs. See <see cref="Services.FanOutBuffering" />.
 /// </remarks>
 internal interface IReadsInputLazily;

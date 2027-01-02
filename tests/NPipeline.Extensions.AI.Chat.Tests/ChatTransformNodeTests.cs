@@ -79,7 +79,7 @@ public class ChatTransformNodeTests
         Assert.Contains("Failed to deserialize", ex.Message);
         Assert.NotNull(ex.OriginalItem);
         Assert.Equal("not json at all", ex.RawResponse);
-        Assert.Equal("CHAT_TRANSFORM_ERROR", ex.ErrorCode);
+        Assert.Equal("NP0801", ex.ErrorCode);
     }
 
     [Fact]

@@ -45,9 +45,9 @@ namespace NPipeline.Nodes;
 /// </remarks>
 public sealed class BranchNode<T> : TransformNode<T, T>, IPartialRetryTransform<T, T>
 {
-    private readonly List<Func<T, Task>> _outputHandlers = [];
+    private readonly List<Func<T, CancellationToken, Task>> _outputHandlers = [];
     private readonly object _syncLock = new();
-    private volatile Func<T, Task>[]? _frozen;
+    private volatile Func<T, CancellationToken, Task>[]? _frozen;
     private volatile ActivityNameCache? _activityNames;
 
     /// <summary>
@@ -59,8 +59,23 @@ public sealed class BranchNode<T> : TransformNode<T, T>, IPartialRetryTransform<
     /// <summary>
     ///     Adds an output pathway to this branch node.
     /// </summary>
-    /// <param name="outputHandler">An async function that processes the data item.</param>
+    /// <param name="outputHandler">
+    ///     An async function that processes the data item. It can't be cancelled, so a run that is stopping waits for it. For
+    ///     a handler that can take a while, use the overload that receives a <see cref="CancellationToken" />.
+    /// </param>
     public void AddOutput(Func<T, Task> outputHandler)
+    {
+        ArgumentNullException.ThrowIfNull(outputHandler);
+        AddOutput((item, _) => outputHandler(item));
+    }
+
+    /// <summary>
+    ///     Adds an output pathway to this branch node.
+    /// </summary>
+    /// <param name="outputHandler">
+    ///     An async function that processes the data item. Its token is cancelled when the run is stopping.
+    /// </param>
+    public void AddOutput(Func<T, CancellationToken, Task> outputHandler)
     {
         ArgumentNullException.ThrowIfNull(outputHandler);
 
@@ -127,7 +142,7 @@ public sealed class BranchNode<T> : TransformNode<T, T>, IPartialRetryTransform<
         };
     }
 
-    private Func<T, Task>[] Freeze()
+    private Func<T, CancellationToken, Task>[] Freeze()
     {
         lock (_syncLock)
         {
@@ -168,7 +183,7 @@ public sealed class BranchNode<T> : TransformNode<T, T>, IPartialRetryTransform<
     }
 
     private async Task RunHandlerAsync(
-        Func<T, Task>[] handlers,
+        Func<T, CancellationToken, Task>[] handlers,
         int branchIndex,
         T item,
         PipelineContext context,
@@ -178,7 +193,7 @@ public sealed class BranchNode<T> : TransformNode<T, T>, IPartialRetryTransform<
 
         try
         {
-            await handlers[branchIndex](item).ConfigureAwait(false);
+            await handlers[branchIndex](item, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {

@@ -170,7 +170,7 @@ public class ParallelExecutionStrategyTests
             var k = builder.AddSink<OrderedSink, int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new BlockingParallelStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(4));
+            builder.SetNodeOptions(t, new ParallelExecOptions(4));
         }
     }
 
@@ -197,7 +197,7 @@ public class ParallelExecutionStrategyTests
             var k = builder.AddSink<OrderedSink, int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new BlockingParallelStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(4, 8));
+            builder.SetNodeOptions(t, new ParallelExecOptions(4, 8));
         }
     }
 
@@ -210,7 +210,7 @@ public class ParallelExecutionStrategyTests
             var k = builder.AddSink<OrderedSink, int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new BlockingParallelStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(4, 8, OutputBufferCapacity: 4));
+            builder.SetNodeOptions(t, new ParallelExecOptions(4, 8, OutputBufferCapacity: 4));
         }
     }
 
@@ -223,7 +223,7 @@ public class ParallelExecutionStrategyTests
             var k = builder.AddInMemorySink<int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new BlockingParallelStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(4));
+            builder.SetNodeOptions(t, new ParallelExecOptions(4));
         }
     }
 
@@ -250,7 +250,7 @@ public class ParallelExecutionStrategyTests
             var k = builder.AddSink<ThrowingSink, int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new BlockingParallelStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(4));
+            builder.SetNodeOptions(t, new ParallelExecOptions(4));
 
             // A policy that throws while deciding surfaces through the wrapping path that reads the flag.
             builder.AddResiliencePolicy(new ThrowingPolicy());
@@ -266,7 +266,7 @@ public class ParallelExecutionStrategyTests
             var k = builder.AddInMemorySink<int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new BlockingParallelStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(4));
+            builder.SetNodeOptions(t, new ParallelExecOptions(4));
         }
     }
 

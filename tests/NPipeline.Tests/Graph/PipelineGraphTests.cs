@@ -185,23 +185,21 @@ public class PipelineGraphTests
         var result = ExecutionOptionsConfiguration.Default;
 
         _ = result.Should().NotBeNull();
-        _ = result.NodeExecutionAnnotations.Should().BeNull();
+        _ = result.NodeOptions.Should().BeSameAs(NodeOptionsCollection.Empty);
         _ = result.Visualizer.Should().BeNull();
     }
 
     [Fact]
-    public void ExecutionOptionsConfiguration_WithAnnotations_StoresProperties()
+    public void ExecutionOptionsConfiguration_WithNodeOptions_StoresThem()
     {
-        var annotations = ImmutableDictionary<string, object>.Empty
-            .Add("key1", "value1");
+        var options = NodeOptionsCollection.Empty.With("node", new MergeOptions(1));
 
         ExecutionOptionsConfiguration config = new()
         {
-            NodeExecutionAnnotations = annotations,
+            NodeOptions = options,
         };
 
-        _ = config.NodeExecutionAnnotations.Should().NotBeNull();
-        _ = config.NodeExecutionAnnotations?.Count.Should().Be(1);
+        _ = config.NodeOptions.Should().BeSameAs(options);
     }
 
     [Fact]
@@ -217,15 +215,15 @@ public class PipelineGraphTests
     public void ExecutionOptionsConfiguration_CanBeModified()
     {
         var original = ExecutionOptionsConfiguration.Default;
-        var newAnnotations = ImmutableDictionary<string, object>.Empty;
+        var options = NodeOptionsCollection.Empty.With("node", new MergeOptions(1));
 
         var modified = original with
         {
-            NodeExecutionAnnotations = newAnnotations,
+            NodeOptions = options,
         };
 
-        _ = original.NodeExecutionAnnotations.Should().BeNull();
-        _ = modified.NodeExecutionAnnotations.Should().NotBeNull();
+        _ = original.NodeOptions.Should().BeSameAs(NodeOptionsCollection.Empty);
+        _ = modified.NodeOptions.Should().BeSameAs(options);
     }
 
     #endregion

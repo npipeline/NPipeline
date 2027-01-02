@@ -3,13 +3,13 @@ using System.ComponentModel;
 using NPipeline.Configuration;
 using NPipeline.ErrorHandling;
 using NPipeline.Execution;
-using NPipeline.Execution.Annotations;
 using NPipeline.Execution.Strategies;
 using NPipeline.Graph;
 using NPipeline.Graph.Validation;
 using NPipeline.Lineage;
 using NPipeline.Nodes;
 using NPipeline.Reliability;
+using NPipeline.State;
 using NPipeline.Visualization;
 
 namespace NPipeline.Pipeline;
@@ -111,7 +111,7 @@ public sealed partial class PipelineBuilder
         if (!NodeState.Nodes.ContainsKey(handle.Id))
             throw new InvalidOperationException(ErrorMessages.NodeNotFoundInBuilder(handle.Id, "AddResiliencePolicy"));
 
-        NodeState.ExecutionAnnotations[ExecutionAnnotationKeys.NodeResiliencePolicyForNode(handle.Id)] = resiliencePolicy;
+        NodeState.ResiliencePolicies[handle.Id] = resiliencePolicy;
         return this;
     }
 
@@ -313,37 +313,87 @@ public sealed partial class PipelineBuilder
     }
 
     /// <summary>
-    ///     Sets an execution option for a specific node identified by its ID.
+    ///     Sets options for one node. They replace the node's options of the same type, and win over the pipeline's default.
     /// </summary>
-    /// <param name="nodeId">The ID of the node to set the execution option for.</param>
-    /// <param name="option">The execution option to set for the node.</param>
+    /// <param name="handle">The node.</param>
+    /// <param name="options">The options.</param>
     /// <returns>The current PipelineBuilder instance for method chaining.</returns>
-    public PipelineBuilder SetNodeExecutionOption(string nodeId, object option)
+    /// <exception cref="InvalidOperationException">The node has not been added to this builder.</exception>
+    public PipelineBuilder SetNodeOptions(NodeHandle handle, INodeOptions options)
     {
-        NodeState.ExecutionAnnotations[nodeId] = option;
+        ArgumentNullException.ThrowIfNull(handle);
+        return SetNodeOptions(handle.Id, options);
+    }
+
+    /// <summary>
+    ///     Sets options for the node with an id. They replace the node's options of the same type, and win over the
+    ///     pipeline's default.
+    /// </summary>
+    /// <param name="nodeId">The id of the node, which must already have been added.</param>
+    /// <param name="options">The options.</param>
+    /// <returns>The current PipelineBuilder instance for method chaining.</returns>
+    /// <exception cref="InvalidOperationException">No node with this id has been added to this builder.</exception>
+    public PipelineBuilder SetNodeOptions(string nodeId, INodeOptions options)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(nodeId);
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (!NodeState.Nodes.ContainsKey(nodeId))
+            throw new InvalidOperationException(ErrorMessages.NodeNotFoundInBuilder(nodeId, nameof(SetNodeOptions)));
+
+        NodeState.Options.Set(nodeId, options);
         return this;
     }
 
     /// <summary>
-    ///     Sets a global execution observer that will monitor execution across all nodes.
+    ///     Sets the options that apply to every node without its own options of the same type.
     /// </summary>
-    /// <param name="observer">The observer instance to use for global execution monitoring.</param>
+    /// <param name="options">The options.</param>
     /// <returns>The current PipelineBuilder instance for method chaining.</returns>
-    public PipelineBuilder SetGlobalExecutionObserver(object observer)
+    public PipelineBuilder SetDefaultNodeOptions(INodeOptions options)
     {
-        ConfigurationState.GlobalExecutionObserver = observer;
+        ArgumentNullException.ThrowIfNull(options);
+
+        NodeState.Options.SetDefault(options);
         return this;
     }
 
     /// <summary>
-    ///     Sets a global annotation with the specified key and value.
+    ///     Sets the observer that monitors every run of the pipeline. It replaces the one on the run's context.
     /// </summary>
-    /// <param name="key">The key for the global annotation.</param>
-    /// <param name="value">The value for the global annotation.</param>
+    /// <param name="observer">The observer.</param>
     /// <returns>The current PipelineBuilder instance for method chaining.</returns>
-    public PipelineBuilder SetGlobalAnnotation(string key, object value)
+    public PipelineBuilder SetGlobalExecutionObserver(IExecutionObserver observer)
     {
-        NodeState.ExecutionAnnotations[$"global::{key}"] = value;
+        ArgumentNullException.ThrowIfNull(observer);
+
+        ConfigurationState.ExecutionObserver = observer;
+        return this;
+    }
+
+    /// <summary>
+    ///     Sets the state manager for every run of the pipeline. It replaces the one on the run's context.
+    /// </summary>
+    /// <param name="stateManager">The state manager.</param>
+    /// <returns>The current PipelineBuilder instance for method chaining.</returns>
+    public PipelineBuilder SetGlobalStateManager(IPipelineStateManager stateManager)
+    {
+        ArgumentNullException.ThrowIfNull(stateManager);
+
+        ConfigurationState.StateManager = stateManager;
+        return this;
+    }
+
+    /// <summary>
+    ///     Sets the stateful registry for every run of the pipeline. It replaces the one on the run's context.
+    /// </summary>
+    /// <param name="registry">The stateful registry.</param>
+    /// <returns>The current PipelineBuilder instance for method chaining.</returns>
+    public PipelineBuilder SetGlobalStatefulRegistry(IStatefulRegistry registry)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+
+        ConfigurationState.StatefulRegistry = registry;
         return this;
     }
 

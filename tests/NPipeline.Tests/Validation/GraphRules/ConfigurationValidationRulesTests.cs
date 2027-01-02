@@ -225,7 +225,7 @@ public sealed class ResilienceConfigurationRuleTests
     }
 }
 
-public sealed class ParallelConfigurationRuleTests
+public sealed class ParallelOptionsValidationTests
 {
     [Fact]
     public void ParallelNode_HighParallelismWithoutQueueLimit_ShouldWarn()
@@ -244,7 +244,7 @@ public sealed class ParallelConfigurationRuleTests
         var parallelOptions = new ParallelOptions(
             8);
 
-        builder.SetNodeExecutionOption(transform.Id, parallelOptions);
+        builder.SetNodeOptions(transform, parallelOptions);
 
         var ok = builder.TryBuild(out _, out var result);
 
@@ -272,7 +272,7 @@ public sealed class ParallelConfigurationRuleTests
             16,
             100);
 
-        builder.SetNodeExecutionOption(transform.Id, parallelOptions);
+        builder.SetNodeOptions(transform, parallelOptions);
 
         var ok = builder.TryBuild(out _, out var result);
 
@@ -301,7 +301,7 @@ public sealed class ParallelConfigurationRuleTests
             1000,
             PreserveOrdering: false);
 
-        builder.SetNodeExecutionOption(transform.Id, parallelOptions);
+        builder.SetNodeOptions(transform, parallelOptions);
 
         var ok = builder.TryBuild(out _, out var result);
 
@@ -331,7 +331,7 @@ public sealed class ParallelConfigurationRuleTests
             BoundedQueuePolicy.DropOldest,
             PreserveOrdering: false);
 
-        builder.SetNodeExecutionOption(transform.Id, parallelOptions);
+        builder.SetNodeOptions(transform, parallelOptions);
 
         var ok = builder.TryBuild(out _, out var result);
 
@@ -355,15 +355,9 @@ public sealed class ParallelConfigurationRuleTests
         builder.Connect(transform, sink);
 
         // Proper configuration
-        var parallelOptions = new ExecutionOptionAnnotation
-        {
-            MaxDegreeOfParallelism = 4,
-            MaxQueueLength = 100,
-            QueuePolicy = 0, // Block
-            PreserveOrdering = false,
-        };
+        var parallelOptions = new ParallelOptions(4, 100, PreserveOrdering: false);
 
-        builder.SetNodeExecutionOption(transform.Id, parallelOptions);
+        builder.SetNodeOptions(transform, parallelOptions);
 
         var ok = builder.TryBuild(out _, out var result);
 
@@ -396,14 +390,5 @@ public sealed class ParallelConfigurationRuleTests
         public ValueTask<int> TransformAsync(int item, PipelineContext context, CancellationToken cancellationToken) => ValueTask.FromResult(item);
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-
-    // Mock parallel options annotation for testing
-    private sealed class ExecutionOptionAnnotation
-    {
-        public int? MaxDegreeOfParallelism { get; set; }
-        public int? MaxQueueLength { get; set; }
-        public int QueuePolicy { get; set; }
-        public bool PreserveOrdering { get; set; }
     }
 }

@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using NPipeline.Attributes.Nodes;
 using NPipeline.Execution.Caching;
+using NPipeline.Nodes;
 
 namespace NPipeline.Pipeline.Internals;
 
@@ -73,8 +74,11 @@ internal static class JoinKeySelectorRegistry
         Type joinNodeType, Type keyType, Type input1Type, Type input2Type)
     {
         var attributes = joinNodeType.GetCustomAttributes<KeySelectorAttribute>().ToList();
-        var selector1Attr = attributes.FirstOrDefault(a => a.TargetType == input1Type);
-        var selector2Attr = attributes.FirstOrDefault(a => a.TargetType == input2Type);
+        var selector1Attr = FindAttribute(attributes, JoinInputSide.Left, input1Type);
+        var selector2Attr = FindAttribute(attributes, JoinInputSide.Right, input2Type);
+
+        if (input1Type == input2Type && selector1Attr?.Side is null && attributes.Count(a => a.TargetType == input1Type) > 1)
+            throw new InvalidOperationException(ErrorMessages.JoinKeySelectorsAmbiguous(joinNodeType, input1Type));
 
         // If attributes are missing, return null and allow BaseJoinNode to compile lazily
         if (selector1Attr is null || selector2Attr is null)
@@ -86,6 +90,9 @@ internal static class JoinKeySelectorRegistry
         var compiled2 = CompileKeySelector(input2Type, keyType, selector2Attr.KeyPropertyNames);
         return (compiled1, compiled2);
     }
+
+    private static KeySelectorAttribute? FindAttribute(List<KeySelectorAttribute> attributes, JoinInputSide side, Type inputType) =>
+        attributes.Find(a => a.Side == side) ?? attributes.Find(a => a.TargetType == inputType);
 
     private static Delegate CompileKeySelector(
         Type inputType, Type keyType, IReadOnlyList<string> propertyNames)

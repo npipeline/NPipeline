@@ -26,7 +26,7 @@ public sealed class ObservabilitySurfaceTests
     {
         var surface = new ObservabilitySurface();
         var ctx = PipelineContext.CreateDefault();
-        var act = surface.BeginPipeline<TestDefinition>(ctx);
+        var act = surface.BeginPipeline(typeof(TestDefinition), ctx);
         Assert.NotNull(act);
     }
 
@@ -37,7 +37,7 @@ public sealed class ObservabilitySurfaceTests
         var ctx = PipelineContext.CreateDefault();
         var metricsKey = ExecutionAnnotationKeys.BranchMetricsForNode("node1");
         ctx.Items[metricsKey] = new BranchMetrics();
-        var act = surface.BeginPipeline<TestDefinition>(ctx);
+        var act = surface.BeginPipeline(typeof(TestDefinition), ctx);
 
         var graph = PipelineGraphBuilder.Create()
             .WithNodes(ImmutableList<NodeDefinition>.Empty)
@@ -45,7 +45,7 @@ public sealed class ObservabilitySurfaceTests
             .WithPreconfiguredNodeInstances(ImmutableDictionary<string, INode>.Empty)
             .Build();
 
-        await surface.CompletePipeline<TestDefinition>(ctx, graph, act);
+        await surface.CompletePipeline(typeof(TestDefinition), ctx, graph, act);
     }
 
     [Theory]
@@ -128,10 +128,8 @@ public sealed class ObservabilitySurfaceTests
         Assert.DoesNotContain(errors.Messages, message => message.StartsWith("Node sink failed", StringComparison.Ordinal));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ASubPipelineWhoseMetricsCannotBeEmitted_IsStillReleasedFromTheCollector(bool genericOverload)
+    [Fact]
+    public async Task ASubPipelineWhoseMetricsCannotBeEmitted_IsStillReleasedFromTheCollector()
     {
         // FixedCollectorFactory throws when it is asked for a sink.
         var collector = new ObservabilityCollector(new FixedCollectorFactory(null));
@@ -144,13 +142,8 @@ public sealed class ObservabilitySurfaceTests
         context.RunIdentity.ParentPipelineId = Guid.NewGuid();
         collector.RecordNodeStart("node", DateTimeOffset.UtcNow, context.RunIdentity.PipelineId);
 
-        if (genericOverload)
-            await surface.FailPipeline<TestDefinition>(context, new InvalidOperationException(), surface.BeginPipeline<TestDefinition>(context));
-        else
-        {
-            var definitionType = typeof(TestDefinition);
-            await surface.FailPipeline(definitionType, context, new InvalidOperationException(), surface.BeginPipeline(definitionType, context));
-        }
+        var definitionType = typeof(TestDefinition);
+        await surface.FailPipeline(definitionType, context, new InvalidOperationException(), surface.BeginPipeline(definitionType, context));
 
         Assert.Empty(collector.GetNodeMetrics());
     }
@@ -160,8 +153,8 @@ public sealed class ObservabilitySurfaceTests
     {
         var surface = new ObservabilitySurface();
         var ctx = PipelineContext.CreateDefault();
-        var act = surface.BeginPipeline<TestDefinition>(ctx);
-        await surface.FailPipeline<TestDefinition>(ctx, new InvalidOperationException("boom"), act);
+        var act = surface.BeginPipeline(typeof(TestDefinition), ctx);
+        await surface.FailPipeline(typeof(TestDefinition), ctx, new InvalidOperationException("boom"), act);
     }
 
     [Fact]
@@ -244,13 +237,12 @@ public sealed class ObservabilitySurfaceTests
 
         var inst = new DummyNode();
 
-        var annotations = ImmutableDictionary<string, object>.Empty
-            .Add("NPipeline.Observability.Options:n1", ObservabilityOptions.Default);
+        var options = NodeOptionsCollection.Empty.With("n1", ObservabilityOptions.Default);
 
         var graph = PipelineGraphBuilder.Create()
             .WithNodes(ImmutableList<NodeDefinition>.Empty)
             .WithEdges(ImmutableList<Edge>.Empty)
-            .WithNodeExecutionAnnotations(annotations)
+            .WithNodeOptions(options)
             .WithPreconfiguredNodeInstances(ImmutableDictionary<string, INode>.Empty)
             .Build();
 

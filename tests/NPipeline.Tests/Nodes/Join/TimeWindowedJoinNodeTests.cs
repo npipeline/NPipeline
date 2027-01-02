@@ -154,18 +154,8 @@ public sealed class TimeWindowedJoinNodeTests
         public override Result CreateOutputFromRight(TimedOrder item2) => new(item2.OrderId, null);
     }
 
-    private static async Task<List<Result>> RunAsync(IJoinNode node, params object[] items)
-    {
-        var output = await node.ExecuteAsync(items.ToAsyncEnumerable(), PipelineContext.CreateDefault());
-        var results = new List<Result>();
-
-        await foreach (var item in output)
-        {
-            results.Add((Result)item!);
-        }
-
-        return results;
-    }
+    private static async Task<List<Result>> RunAsync<TIn1, TIn2>(IJoinNode<TIn1, TIn2, Result> node, params object[] items) =>
+        await node.JoinInOrder(items.ToAsyncEnumerable()).ToListAsync();
 
     [Fact]
     public async Task TimeWindowedJoin_ManyItemsInSameWindow_EmitsEveryPairing()
@@ -243,7 +233,7 @@ public sealed class TimeWindowedJoinNodeTests
             inputCompleted = true;
         }
 
-        var output = await node.ExecuteAsync(LeftOnly(), PipelineContext.CreateDefault());
+        var output = node.JoinInOrder(LeftOnly());
         var results = new List<Result>();
         var emittedBeforeEnd = 0;
 
@@ -252,7 +242,7 @@ public sealed class TimeWindowedJoinNodeTests
             if (!inputCompleted)
                 emittedBeforeEnd++;
 
-            results.Add((Result)item!);
+            results.Add(item);
         }
 
         emittedBeforeEnd.Should().Be(0, "no window may close while the right input has produced nothing");

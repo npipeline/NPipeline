@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using NPipeline.DataFlow;
-using NPipeline.Execution.Annotations;
 using NPipeline.Execution.Strategies;
 using NPipeline.Graph;
 using NPipeline.Graph.Validation;
@@ -232,7 +231,7 @@ public sealed class PipelineBuilderTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void SetNodeResiliencePolicy_ShouldSetPolicyAnnotationOnNode()
+    public void AddResiliencePolicy_ForANode_IsPartOfTheGraph()
     {
         _ = output; // Parameter is unused but required for test infrastructure
 
@@ -248,8 +247,7 @@ public sealed class PipelineBuilderTests(ITestOutputHelper output)
         var pipeline = builder.Build();
 
         // Assert
-        var key = ExecutionAnnotationKeys.NodeResiliencePolicyForNode("transform");
-        pipeline.Graph.ExecutionOptions.NodeExecutionAnnotations.Should().ContainKey(key);
+        pipeline.Graph.ErrorHandling.NodeResiliencePolicies!["transform"].Should().BeOfType<TestResiliencePolicy>();
     }
 
     // Test Node Implementations

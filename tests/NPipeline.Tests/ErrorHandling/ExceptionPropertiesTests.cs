@@ -2,6 +2,7 @@
 
 using AwesomeAssertions;
 using NPipeline.ErrorHandling;
+using NPipeline.Graph.Validation;
 
 namespace NPipeline.Tests.ErrorHandling;
 
@@ -74,7 +75,7 @@ public sealed class ExceptionPropertiesTests
         var exception = new PipelineExecutionException();
 
         // Assert
-        _ = exception.ErrorCode.Should().Be("PIPELINE_EXECUTION_ERROR");
+        _ = exception.ErrorCode.Should().Be("NP0304");
     }
 
     [Fact]
@@ -114,7 +115,7 @@ public sealed class ExceptionPropertiesTests
         var exception = new NodeExecutionException("node1", "error message");
 
         // Assert
-        _ = exception.ErrorCode.Should().Be("NODE_EXECUTION_ERROR");
+        _ = exception.ErrorCode.Should().Be("NP0303");
     }
 
     [Fact]
@@ -161,6 +162,24 @@ public sealed class ExceptionPropertiesTests
         _ = ex2.Should().NotBeNull();
         _ = ex3.Should().NotBeNull();
         _ = ex4.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void EveryPipelineException_HasADocumentedErrorCode()
+    {
+        PipelineException[] exceptions =
+        [
+            new NodeExecutionException("node", "error"),
+            new PipelineExecutionException("error"),
+            new PipelineValidationException("error"),
+            new CircuitBreakerOpenException(),
+            new RetryExhaustedException(),
+            new BranchHandlerException("node", 0, new InvalidOperationException()),
+        ];
+
+        var listed = typeof(ErrorCodes).GetFields().Select(f => (string)f.GetRawConstantValue()!).ToHashSet();
+
+        exceptions.Select(e => e.ErrorCode).Should().OnlyHaveUniqueItems().And.BeSubsetOf(listed);
     }
 
     [Fact]

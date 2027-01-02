@@ -136,15 +136,17 @@ public class VolatilityCalculator : AdvancedAggregateNode<ValidatedTrade, string
     ///     Produces the final volatility result from the accumulator.
     ///     This transforms the accumulator state into a formatted result with derived metrics.
     /// </summary>
+    /// <param name="key">The symbol the result is for.</param>
+    /// <param name="window">The window that closed.</param>
     /// <param name="accumulator">The final volatility accumulator.</param>
     /// <returns>The volatility result with calculated metrics.</returns>
-    public override VolatilityResult GetResult(VolatilityAccumulator accumulator)
+    public override VolatilityResult GetResult(string key, IWindow window, VolatilityAccumulator accumulator)
     {
         if (accumulator.Count == 0)
         {
             // Return empty result for empty accumulator
             return new VolatilityResult(
-                accumulator.Symbol,
+                key,
                 0m,
                 0m,
                 0m,
@@ -163,12 +165,12 @@ public class VolatilityCalculator : AdvancedAggregateNode<ValidatedTrade, string
         var windowDuration = TimeSpan.FromMinutes(5);
 
         Console.WriteLine(
-            $"VolatilityCalculator: Final result for {accumulator.Symbol}: " +
+            $"VolatilityCalculator: Final result for {key}: " +
             $"volatility={volatility:F4}, mean={meanPrice:F2}, range={priceRange:F2}, " +
             $"trades={accumulator.Count}");
 
         return new VolatilityResult(
-            accumulator.Symbol,
+            key,
             volatility,
             meanPrice,
             accumulator.MinPrice,

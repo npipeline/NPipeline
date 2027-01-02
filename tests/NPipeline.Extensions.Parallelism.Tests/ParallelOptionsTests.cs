@@ -197,7 +197,7 @@ public class ParallelOptionsTests
             var k = builder.AddInMemorySink<int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new ParallelExecutionStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(2));
+            builder.SetNodeOptions(t, new ParallelExecOptions(2));
         }
     }
 
@@ -210,7 +210,7 @@ public class ParallelOptionsTests
             var k = builder.AddInMemorySink<int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new ParallelExecutionStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(3, 4, OutputBufferCapacity: 5));
+            builder.SetNodeOptions(t, new ParallelExecOptions(3, 4, OutputBufferCapacity: 5));
         }
     }
 
@@ -223,7 +223,7 @@ public class ParallelOptionsTests
             var k = builder.AddInMemorySink<int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new ParallelExecutionStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(2, 4));
+            builder.SetNodeOptions(t, new ParallelExecOptions(2, 4));
 
             // Configure retry options globally
             builder.WithResilience(o => o with { ItemRetry = new ItemRetryOptions { MaxRetries = 2 } });
@@ -242,7 +242,7 @@ public class ParallelOptionsTests
             var k = builder.AddInMemorySink<int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new ParallelExecutionStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(4, 5));
+            builder.SetNodeOptions(t, new ParallelExecOptions(4, 5));
         }
     }
 
@@ -255,7 +255,7 @@ public class ParallelOptionsTests
             var k = builder.AddInMemorySink<int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new ParallelExecutionStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(1, 2, QueuePolicy.DropNewest));
+            builder.SetNodeOptions(t, new ParallelExecOptions(1, 2, QueuePolicy.DropNewest));
         }
     }
 
@@ -268,7 +268,7 @@ public class ParallelOptionsTests
             var k = builder.AddInMemorySink<int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new ParallelExecutionStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(2, 5, QueuePolicy.DropOldest));
+            builder.SetNodeOptions(t, new ParallelExecOptions(2, 5, QueuePolicy.DropOldest));
         }
     }
 
@@ -281,7 +281,7 @@ public class ParallelOptionsTests
             var k = builder.AddInMemorySink<int>("Sink");
             builder.Connect(s, t).Connect(t, k);
             builder.WithExecutionStrategy(t, new ParallelExecutionStrategy());
-            builder.SetNodeExecutionOption(t.Id, new ParallelExecOptions(2));
+            builder.SetNodeOptions(t, new ParallelExecOptions(2));
         }
     }
 

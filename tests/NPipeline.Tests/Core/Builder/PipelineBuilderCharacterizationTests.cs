@@ -4,8 +4,8 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using AwesomeAssertions;
 using NPipeline.Configuration;
+using NPipeline.DataFlow.Windowing;
 using NPipeline.Execution;
-using NPipeline.Execution.Annotations;
 using NPipeline.Extensions.Testing;
 using NPipeline.Graph;
 using NPipeline.Graph.Validation;
@@ -276,14 +276,14 @@ public sealed class PipelineBuilderCharacterizationTests
     }
 
     [Fact]
-    public void GlobalExecutionObserver_PreservedAsAnnotation()
+    public void GlobalExecutionObserver_IsPartOfTheGraph()
     {
         var b = new PipelineBuilder().WithoutExtendedValidation();
         b.AddSource<InMemorySourceNode<int>, int>("s");
         var obs = new TestObserver();
         b.SetGlobalExecutionObserver(obs);
         var p = b.Build();
-        p.Graph.ExecutionOptions.NodeExecutionAnnotations.Should().ContainKey(ExecutionAnnotationKeys.GlobalExecutionObserver);
+        p.Graph.ExecutionOptions.ExecutionObserver.Should().BeSameAs(obs);
     }
 
     // Lightweight reflection sampling baseline: ensure we can at least obtain a node definition without extra reflection during Build() beyond current behavior.
@@ -306,30 +306,17 @@ public sealed class PipelineBuilderCharacterizationTests
         public override ValueTask<int> TransformAsync(int item, PipelineContext context, CancellationToken cancellationToken) => ValueTask.FromResult(item);
     }
 
-    private sealed class TestJoinNode : IJoinNode
+    private sealed class TestJoinNode : IJoinNode<int, long, int>
     {
-        public ValueTask<IAsyncEnumerable<object?>> ExecuteAsync(IAsyncEnumerable<object?> inputStream, PipelineContext context,
-            CancellationToken cancellationToken = default)
-        {
-            async IAsyncEnumerable<object?> Impl([EnumeratorCancellation] CancellationToken ct = default)
-            {
-                await foreach (var item in inputStream.WithCancellation(ct))
-
-                    // Pass through only int items for determinism
-                {
-                    if (item is int i)
-                        yield return i;
-                }
-            }
-
-            return ValueTask.FromResult(Impl(cancellationToken));
-        }
+        // Passes the left input through, for determinism
+        public IAsyncEnumerable<int> JoinAsync(IAsyncEnumerable<int> left, IAsyncEnumerable<long> right, PipelineContext context,
+            CancellationToken cancellationToken) => left;
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class IdentityAggregate() : AdvancedAggregateNode<int, int, int, int>(new AggregateNodeConfiguration<int>(
-        AggregateWindows.Tumbling(TimeSpan.FromMinutes(1))))
+        WindowAssigner.Tumbling(TimeSpan.FromMinutes(1))))
     {
         public override int GetKey(int item) => item;
 
@@ -338,7 +325,7 @@ public sealed class PipelineBuilderCharacterizationTests
 
         public override int Accumulate(int accumulator, int item) => accumulator + item;
 
-        public override int GetResult(int accumulator) => accumulator;
+        public override int GetResult(int key, IWindow window, int accumulator) => accumulator;
     }
 
     private sealed class TestObserver : IExecutionObserver

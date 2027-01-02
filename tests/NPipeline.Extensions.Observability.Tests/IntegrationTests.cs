@@ -96,20 +96,12 @@ public sealed class IntegrationTests
 
         // Assert - Check that options were stored in the graph
         var graph = pipeline.Graph;
-        Assert.NotNull(graph.ExecutionOptions.NodeExecutionAnnotations);
-        Assert.True(graph.ExecutionOptions.NodeExecutionAnnotations.Count >= 3);
+        var nodeOptions = graph.ExecutionOptions.NodeOptions;
 
-        // Check each node's options
-        var sourceOptionsKey = "NPipeline.Observability.Options:source";
-        var transformOptionsKey = "NPipeline.Observability.Options:transform";
-        var sinkOptionsKey = "NPipeline.Observability.Options:sink";
+        Assert.NotNull(nodeOptions.GetOwn<ObservabilityOptions>("source"));
+        Assert.NotNull(nodeOptions.GetOwn<ObservabilityOptions>("sink"));
 
-        Assert.True(graph.ExecutionOptions.NodeExecutionAnnotations.ContainsKey(sourceOptionsKey));
-        Assert.True(graph.ExecutionOptions.NodeExecutionAnnotations.ContainsKey(transformOptionsKey));
-        Assert.True(graph.ExecutionOptions.NodeExecutionAnnotations.ContainsKey(sinkOptionsKey));
-
-        // Verify the options are of the correct type
-        var transformOptions = graph.ExecutionOptions.NodeExecutionAnnotations[transformOptionsKey] as ObservabilityOptions;
+        var transformOptions = nodeOptions.GetOwn<ObservabilityOptions>("transform");
         Assert.NotNull(transformOptions);
         Assert.True(transformOptions.RecordItemCounts);
     }

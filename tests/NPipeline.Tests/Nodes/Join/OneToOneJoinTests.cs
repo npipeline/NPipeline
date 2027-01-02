@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using NPipeline.Attributes.Nodes;
 using NPipeline.Configuration;
+using NPipeline.DataFlow;
 using NPipeline.ErrorHandling;
 using NPipeline.Execution;
 using NPipeline.Extensions.Testing;
@@ -119,14 +120,14 @@ public sealed class OneToOneJoinTests
     }
 
     [Fact]
-    public async Task OneToOne_DeadLetterWithoutSink_FailsBeforeReadingAnyItem()
+    public void OneToOne_DeadLetterWithoutSink_FailsBeforeReadingAnyItem()
     {
         var node = new OneToOneJoin { DuplicateKeyPolicy = DuplicateKeyPolicy.DeadLetter };
         var input = new ThrowIfEnumerated();
 
-        var act = async () => await node.ExecuteAsync(input, PipelineContext.CreateDefault());
+        var act = () => node.JoinInOrder(input);
 
-        var thrown = await act.Should().ThrowAsync<DeadLetterSinkNotConfiguredException>();
+        var thrown = act.Should().Throw<DeadLetterSinkNotConfiguredException>();
         thrown.Which.Message.Should().Contain("DuplicateKeyPolicy = DeadLetter");
         input.Enumerated.Should().BeFalse();
     }
@@ -192,27 +193,27 @@ public sealed class OneToOneJoinTests
     }
 
     [Fact]
-    public async Task ManyToMany_WithDuplicateKeyPolicy_FailsBeforeReadingAnyItem()
+    public void ManyToMany_WithDuplicateKeyPolicy_FailsBeforeReadingAnyItem()
     {
         var node = new OneToOneJoin { Cardinality = JoinCardinality.ManyToMany, DuplicateKeyPolicy = DuplicateKeyPolicy.EmitAsUnmatched };
         var input = new ThrowIfEnumerated();
 
-        var act = async () => await node.ExecuteAsync(input, PipelineContext.CreateDefault());
+        var act = () => node.JoinInOrder(input);
 
-        (await act.Should().ThrowAsync<InvalidOperationException>())
+        act.Should().Throw<InvalidOperationException>()
             .Which.Message.Should().Contain(ErrorCodes.JoinOptionsRequireOneToOne).And.Contain("DuplicateKeyPolicy = EmitAsUnmatched");
 
         input.Enumerated.Should().BeFalse();
     }
 
     [Fact]
-    public async Task ManyToMany_WithMaxMatchedKeys_Fails()
+    public void ManyToMany_WithMaxMatchedKeys_Fails()
     {
         var node = new OneToOneJoin { Cardinality = JoinCardinality.ManyToMany, MaxMatchedKeys = 10 };
 
-        var act = async () => await node.ExecuteAsync(new ThrowIfEnumerated(), PipelineContext.CreateDefault());
+        var act = () => node.JoinInOrder(new ThrowIfEnumerated());
 
-        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("MaxMatchedKeys = 10");
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("MaxMatchedKeys = 10");
     }
 
     [Theory]
@@ -330,20 +331,11 @@ public sealed class OneToOneJoinTests
 
     private static Result RightOnly(int id, string tag = "") => new(id, null, tag);
 
-    private static Task<List<Result>> RunAsync(IJoinNode node, params object[] items) => RunAsync(node, PipelineContext.CreateDefault(), items);
+    private static Task<List<Result>> RunAsync<TIn1, TIn2>(IJoinNode<TIn1, TIn2, Result> node, params object[] items) =>
+        RunAsync(node, PipelineContext.CreateDefault(), items);
 
-    private static async Task<List<Result>> RunAsync(IJoinNode node, PipelineContext context, params object[] items)
-    {
-        var output = await node.ExecuteAsync(items.ToAsyncEnumerable(), context);
-        var results = new List<Result>();
-
-        await foreach (var item in output)
-        {
-            results.Add((Result)item!);
-        }
-
-        return results;
-    }
+    private static async Task<List<Result>> RunAsync<TIn1, TIn2>(IJoinNode<TIn1, TIn2, Result> node, PipelineContext context, params object[] items) =>
+        await node.JoinInOrder(items.ToAsyncEnumerable(), context).ToListAsync();
 
     private static IEnumerable<Exception> Flatten(Exception exception)
     {

@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using NPipeline.DataFlow;
-using NPipeline.DataFlow.DataStreams;
 using NPipeline.Execution.Caching;
 using NPipeline.Graph;
 using NPipeline.Nodes;
@@ -56,19 +55,6 @@ public sealed class PipeMergeService(IMergeStrategySelector strategySelector) : 
 
         if (materializedInputPipes.Count == 0)
             throw new InvalidOperationException(ErrorMessages.NodeMissingInputConnection(nodeDef.Id, nodeDef.Name, nodeDef.Kind.ToString()));
-
-        // Special-case join nodes: they intentionally accept heterogeneous input types (the two sides of the join)
-        // so we must not filter by nodeDef.InputType (which reflects only the first input's type). Their two inputs
-        // must be read concurrently, or an unbounded live input starves the other side.
-        if (nodeDef.Kind == NodeKind.Join)
-        {
-            var sources = new IAsyncEnumerable<object?>[materializedInputPipes.Count];
-            for (var i = 0; i < sources.Length; i++)
-                sources[i] = materializedInputPipes[i].ToAsyncEnumerable(cancellationToken);
-
-            return Task.FromResult<IDataStream>(
-                new DataStream<object?>(StreamInterleaver.Interleave(sources, mergeCapacity, cancellationToken), $"JoinMerge_{nodeDef.Id}"));
-        }
 
         // Check for custom merge first
         if (nodeDef.HasCustomMerge && nodeDef.CustomMerge is not null)

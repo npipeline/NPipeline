@@ -445,6 +445,26 @@ public sealed class BranchNodeTests
     }
 
     [Fact]
+    public async Task BranchNode_CancellingTheRun_StopsAHandlerThatIsWaiting()
+    {
+        BranchNode<int> node = new();
+        using var cts = new CancellationTokenSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        node.AddOutput(async (_, ct) =>
+        {
+            started.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        });
+
+        var transform = node.TransformAsync(5, PipelineContext.CreateDefault(), cts.Token).AsTask();
+        await started.Task;
+        await cts.CancelAsync();
+
+        await transform.Invoking(t => t.WaitAsync(TimeSpan.FromSeconds(10))).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
     public async Task BranchNode_BranchHandlerException_ContainsFailedItem()
     {
         // Arrange

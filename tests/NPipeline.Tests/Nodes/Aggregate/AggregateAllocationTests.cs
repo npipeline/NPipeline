@@ -4,6 +4,7 @@ using NPipeline.DataFlow;
 using NPipeline.DataFlow.Timestamping;
 using NPipeline.DataFlow.Windowing;
 using NPipeline.Nodes;
+using NPipeline.Pipeline;
 
 namespace NPipeline.Tests.Nodes.Aggregate;
 
@@ -39,7 +40,7 @@ public sealed class AggregateAllocationTests
 
         var node = new CountingNode();
 
-        var output = (IAsyncEnumerable<object?>)(await node.ExecuteAsync(Items(itemCount, keyCount)))!;
+        var output = node.AggregateAsync(Items(itemCount, keyCount), PipelineContext.CreateDefault(), CancellationToken.None);
         var emitted = 0;
         await foreach (var _ in output)
         {
@@ -81,19 +82,19 @@ public sealed class AggregateAllocationTests
         perItem.Should().BeLessThan(8, "the aggregate's hot path must not allocate per item");
     }
 
-    private static async Task DrainAsync(CountingNode node, IReadOnlyList<object?> items)
+    private static async Task DrainAsync(CountingNode node, IReadOnlyList<Reading> items)
     {
-        var output = (IAsyncEnumerable<object?>)(await node.ExecuteAsync(Replay(items)))!;
+        var output = node.AggregateAsync(Replay(items), PipelineContext.CreateDefault(), CancellationToken.None);
 
         await foreach (var _ in output)
         {
         }
     }
 
-    private static IReadOnlyList<object?> PreallocatedItems(int count, int keyCount) =>
-        [.. Enumerable.Range(0, count).Select(i => (object?)new Reading(i % keyCount, T0.AddMilliseconds(10 * i)))];
+    private static IReadOnlyList<Reading> PreallocatedItems(int count, int keyCount) =>
+        [.. Enumerable.Range(0, count).Select(i => new Reading(i % keyCount, T0.AddMilliseconds(10 * i)))];
 
-    private static async IAsyncEnumerable<object?> Replay(IReadOnlyList<object?> items)
+    private static async IAsyncEnumerable<Reading> Replay(IReadOnlyList<Reading> items)
     {
         for (var i = 0; i < items.Count; i++)
             yield return items[i];
@@ -101,7 +102,7 @@ public sealed class AggregateAllocationTests
         await Task.CompletedTask;
     }
 
-    private static async IAsyncEnumerable<object?> Items(int count, int keyCount)
+    private static async IAsyncEnumerable<Reading> Items(int count, int keyCount)
     {
         for (var i = 0; i < count; i++)
         {

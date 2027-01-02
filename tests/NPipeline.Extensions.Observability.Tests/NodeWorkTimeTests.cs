@@ -223,22 +223,10 @@ public sealed class NodeWorkTimeTests
         public override int Accumulate(int accumulator, int item) => accumulator + 1;
     }
 
-    private sealed class Pair : IJoinNode
+    private sealed class Pair : IJoinNode<int, string, int>
     {
-        public ValueTask<IAsyncEnumerable<object?>> ExecuteAsync(IAsyncEnumerable<object?> inputStream, PipelineContext context,
-            CancellationToken cancellationToken = default)
-        {
-            return ValueTask.FromResult(Join());
-
-            async IAsyncEnumerable<object?> Join()
-            {
-                await foreach (var item in inputStream.WithCancellation(cancellationToken))
-                {
-                    if (item is int)
-                        yield return item;
-                }
-            }
-        }
+        public IAsyncEnumerable<int> JoinAsync(IAsyncEnumerable<int> left, IAsyncEnumerable<string> right, PipelineContext context,
+            CancellationToken cancellationToken) => left;
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

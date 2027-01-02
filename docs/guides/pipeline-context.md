@@ -119,8 +119,8 @@ sub-context that owns it:
 | ------------- | ------- | ---------- |
 | `RunIdentity` | Who this run is | `PipelineId`, `RunId`, `PipelineName`, `PipelineStartTimeUtc` |
 | `Observability` | Logging, tracing, metrics | `LoggerFactory`, `Tracer`, `ExecutionObserver`, `ObservabilityFactory` |
-| `ExecutionConfiguration` | Resilience and run settings | `Resilience`, `GetResilienceOptions(nodeId)`, `ResiliencePolicy`, `OptimizationProfile` |
-| `NodeEnvironment` | Per-node execution state | `GetNodeId(node)`, `TryGetNodeId(node, out id)`, `GetNodeStatus(nodeId)`, `EnumerateNodeStatuses()`, `NodeExecutionScopeRegistry` |
+| `ExecutionConfiguration` | Resilience and run settings | `Resilience`, `GetResilienceOptions(nodeId)`, `GetResiliencePolicy(nodeId)`, `OptimizationProfile` |
+| `NodeEnvironment` | Per-node execution state | `GetNodeId(node)`, `TryGetNodeId(node, out id)`, `GetNodeStatus(nodeId)`, `EnumerateNodeStatuses()`, `NodeOptions`, `NodeExecutionScopeRegistry` |
 | `Lineage` | Lineage sinks and collectors | `LineageSink`, `PipelineLineageSink`, `LineageCollector`, `LineageFactory` |
 
 ```csharp
@@ -148,6 +148,28 @@ public override ValueTask<Order> TransformAsync(
 
 The ID is resolved from the instance, so the answer is exact no matter how many nodes are running at once. It costs a
 dictionary lookup only when a node asks.
+
+### Read options set in the pipeline definition
+
+To configure a node or an execution strategy from the pipeline definition, define a type that implements `INodeOptions`.
+Set it for one node with `SetNodeOptions`, or for every node with `SetDefaultNodeOptions`:
+
+```csharp
+public sealed record AuditOptions(string Category) : INodeOptions;
+
+builder.SetDefaultNodeOptions(new AuditOptions("general"));
+builder.SetNodeOptions(payments, new AuditOptions("finance"));
+```
+
+While the pipeline runs, look the options up by type. `Get` returns the node's own options, or else the default, or
+`null` if neither is set:
+
+```csharp
+var nodeId = context.NodeEnvironment.GetNodeId(this);
+var audit = context.NodeEnvironment.NodeOptions.Get<AuditOptions>(nodeId);
+```
+
+To reject or warn about bad options when the pipeline is validated, implement `INodeOptions.Validate`.
 
 `GetNodeId` throws an exception if the instance is not part of the run. This occurs if a node is tested in isolation or if a single instance is mapped to multiple positions in the graph. Use `TryGetNodeId` where that is a legitimate case, and `RegisterNode(nodeId, node)` to give a node an ID when
 driving it outside a pipeline:
@@ -180,7 +202,7 @@ A few members sit directly on the context because they belong to no single conce
 | `Parameters`, `Items`, `Properties` | `IDictionary<string, object>` | The three dictionaries above |
 | `DeadLetterSink` | `IDeadLetterSink?` | For routing failed items |
 | `ErrorHandlerFactory` | `IErrorHandlerFactory` | Creates error handlers |
-| `StateManager`, `StatefulRegistry` | `IPipelineStateManager?`, `IStatefulRegistry?` | Stateful execution services. Assign them here, or supply one for every run with the `ExecutionAnnotationKeys.GlobalStateManager` / `GlobalStatefulRegistry` builder annotation. |
+| `StateManager`, `StatefulRegistry` | `IPipelineStateManager?`, `IStatefulRegistry?` | Stateful execution services. Assign them here, or supply one for every run with `builder.SetGlobalStateManager(...)` or `builder.SetGlobalStatefulRegistry(...)`. |
 
 ### Stateful node registration
 

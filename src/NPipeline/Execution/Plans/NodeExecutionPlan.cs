@@ -28,8 +28,10 @@ public sealed record NodeExecutionPlan(
     Type? OutputType,
     Func<INode, PipelineContext, CancellationToken, Task<IDataStream>>? ExecuteSource = null,
     Func<INode, IExecutionStrategy, IDataStream, PipelineContext, CancellationToken, Task<IDataStream>>? ExecuteTransform = null,
-    Func<INode, IEnumerable<IDataStream>, PipelineContext, CancellationToken, Task<IDataStream>>? ExecuteJoin = null,
-    Func<INode, IDataStream, PipelineContext, CancellationToken, Task>? ExecuteSink = null,
-    Func<INode, IDataStream, PipelineContext, CancellationToken, Task<IDataStream>>? ExecuteAggregate = null,
-    Func<IDataStream, string, IDataStream>? AdaptOutput = null
-);
+    Func<INode, IDataStream, PipelineContext, CancellationToken, Task>? ExecuteSink = null
+)
+{
+    internal JoinInvoker? Join { get; init; }
+
+    internal AggregateInvoker? Aggregate { get; init; }
+}

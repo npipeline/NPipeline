@@ -1,5 +1,4 @@
 using NPipeline.ErrorHandling;
-using NPipeline.Execution.Annotations;
 using NPipeline.Execution.Plans;
 using NPipeline.Graph;
 using NPipeline.Nodes;
@@ -44,7 +43,7 @@ internal sealed class PipelineExecutionSetupStage(
         var nodeInstances = nodeInstantiationService.InstantiateNodes(graph, nodeFactory, ownedNodeInstances);
 
         context.NodeEnvironment.RegisterNodes(nodeInstances);
-        ApplyGlobalServices(graph, context);
+        ApplyExecutionOptions(graph, context);
 
         var nodeDefinitionMap = graph.NodeDefinitionMap;
         var executionPlans = nodeInstantiationService.BuildPlans(graph, nodeInstances);
@@ -75,6 +74,14 @@ internal sealed class PipelineExecutionSetupStage(
             foreach (var (nodeId, options) in nodeResilience)
             {
                 execution.SetNodeResilienceOptions(nodeId, options);
+            }
+        }
+
+        if (graph.ErrorHandling.NodeResiliencePolicies is { Count: > 0 } nodePolicies)
+        {
+            foreach (var (nodeId, policy) in nodePolicies)
+            {
+                execution.SetNodeResiliencePolicy(nodeId, context.ApplyResiliencePolicyOverride(nodeId, policy));
             }
         }
 
@@ -120,29 +127,20 @@ internal sealed class PipelineExecutionSetupStage(
     }
 
     /// <summary>
-    ///     Copies the services supplied as global annotations onto the typed members of the context that own them.
+    ///     Copies the node options and services configured on the pipeline onto the members of the context that own them.
     /// </summary>
-    /// <remarks>
-    ///     The annotations bag is the builder's, so it is read here and never mirrored into
-    ///     <see cref="PipelineContext.Properties" />, which belongs to the user.
-    /// </remarks>
-    private static void ApplyGlobalServices(PipelineGraph graph, PipelineContext context)
+    private static void ApplyExecutionOptions(PipelineGraph graph, PipelineContext context)
     {
-        var annotations = graph.ExecutionOptions.NodeExecutionAnnotations;
+        var options = graph.ExecutionOptions;
+        context.NodeEnvironment.NodeOptions = options.NodeOptions;
 
-        if (annotations is not { Count: > 0 })
-            return;
+        if (options.ExecutionObserver is not null)
+            context.Observability.ExecutionObserver = options.ExecutionObserver;
 
-        if (annotations.TryGetValue(ExecutionAnnotationKeys.GlobalExecutionObserver, out var observer) &&
-            observer is IExecutionObserver executionObserver)
-            context.Observability.ExecutionObserver = executionObserver;
+        if (options.StateManager is not null)
+            context.StateManager = options.StateManager;
 
-        if (annotations.TryGetValue(ExecutionAnnotationKeys.GlobalStateManager, out var stateManager) &&
-            stateManager is IPipelineStateManager pipelineStateManager)
-            context.StateManager = pipelineStateManager;
-
-        if (annotations.TryGetValue(ExecutionAnnotationKeys.GlobalStatefulRegistry, out var registry) &&
-            registry is IStatefulRegistry statefulRegistry)
-            context.StatefulRegistry = statefulRegistry;
+        if (options.StatefulRegistry is not null)
+            context.StatefulRegistry = options.StatefulRegistry;
     }
 }

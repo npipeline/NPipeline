@@ -1,12 +1,12 @@
 using System.Collections.Immutable;
 using AwesomeAssertions;
 using FakeItEasy;
+using NPipeline.Configuration;
 using NPipeline.DataFlow;
 using NPipeline.ErrorHandling;
-using NPipeline.Execution;
-using NPipeline.Execution.Annotations;
 using NPipeline.Execution.Orchestration;
 using NPipeline.Execution.Plans;
+using NPipeline.Execution;
 using NPipeline.Graph;
 using NPipeline.Lineage;
 using NPipeline.Nodes;
@@ -86,7 +86,7 @@ public sealed class PipelineExecutionSetupStageTests
     }
 
     [Fact]
-    public async Task PrepareAsync_AppliesGlobalServiceAnnotationsToTypedContextMembers()
+    public async Task PrepareAsync_AppliesTheConfiguredServicesAndOptionsToTheContext()
     {
         // Arrange
         var nodeFactory = A.Fake<INodeFactory>();
@@ -96,14 +96,16 @@ public sealed class PipelineExecutionSetupStageTests
         var executionObserver = A.Fake<IExecutionObserver>();
         var stateManager = A.Fake<IPipelineStateManager>();
         var statefulRegistry = A.Fake<IStatefulRegistry>();
+        var nodeOptions = NodeOptionsCollection.Empty.With("node-a", new MergeOptions(1));
 
         var graph = BuildGraph(
             "node-a",
-            new Dictionary<string, object>
+            new ExecutionOptionsConfiguration
             {
-                [ExecutionAnnotationKeys.GlobalExecutionObserver] = executionObserver,
-                [ExecutionAnnotationKeys.GlobalStateManager] = stateManager,
-                [ExecutionAnnotationKeys.GlobalStatefulRegistry] = statefulRegistry,
+                ExecutionObserver = executionObserver,
+                StateManager = stateManager,
+                StatefulRegistry = statefulRegistry,
+                NodeOptions = nodeOptions,
             });
 
         var nodeInstances = new Dictionary<string, INode> { ["node-a"] = A.Fake<INode>() };
@@ -134,6 +136,7 @@ public sealed class PipelineExecutionSetupStageTests
         _ = context.Observability.ExecutionObserver.Should().BeSameAs(executionObserver);
         _ = context.StateManager.Should().BeSameAs(stateManager);
         _ = context.StatefulRegistry.Should().BeSameAs(statefulRegistry);
+        _ = context.NodeEnvironment.NodeOptions.Should().BeSameAs(nodeOptions);
 
         // Framework state stays on typed members: the user's bags are left untouched.
         _ = context.Properties.Should().BeEmpty();
@@ -143,12 +146,12 @@ public sealed class PipelineExecutionSetupStageTests
             .MustHaveHappenedOnceExactly();
     }
 
-    private static PipelineGraph BuildGraph(string nodeId, Dictionary<string, object>? annotations = null) =>
+    private static PipelineGraph BuildGraph(string nodeId, ExecutionOptionsConfiguration? options = null) =>
         PipelineGraphBuilder.Create()
             .WithNodes([CreateSourceNodeDefinition(nodeId)])
             .WithEdges([])
             .WithPreconfiguredNodeInstances(ImmutableDictionary<string, INode>.Empty)
-            .WithNodeExecutionAnnotations(annotations)
+            .WithExecutionOptionsConfiguration(options ?? ExecutionOptionsConfiguration.Default)
             .Build();
 
     private static NodeDefinition CreateSourceNodeDefinition(string nodeId) =>

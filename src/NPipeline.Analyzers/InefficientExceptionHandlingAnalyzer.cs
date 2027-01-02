@@ -131,7 +131,8 @@ public sealed class InefficientExceptionHandlingAnalyzer : DiagnosticAnalyzer
 
         var hotPathMethodNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "ExecuteAsync", "TransformAsync", "ConsumeAsync", "OpenStream", "ProcessAsync", "RunAsync", "HandleAsync", "Execute", "Process", "Run", "Handle",
+            "ExecuteAsync", "TransformAsync", "ConsumeAsync", "OpenStream", "JoinAsync", "AggregateAsync", "ProcessAsync", "RunAsync", "HandleAsync",
+            "Execute", "Process", "Run", "Handle",
         };
 
         return hotPathMethodNames.Contains(methodName);

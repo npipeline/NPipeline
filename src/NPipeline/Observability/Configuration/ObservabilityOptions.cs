@@ -1,3 +1,5 @@
+using NPipeline.Configuration;
+
 namespace NPipeline.Observability.Configuration;
 
 /// <summary>
@@ -33,7 +35,7 @@ namespace NPipeline.Observability.Configuration;
 ///         });
 ///     </code>
 /// </example>
-public sealed record ObservabilityOptions
+public sealed record ObservabilityOptions : INodeOptions
 {
     /// <summary>
     ///     Gets or sets whether to record node execution timing (start time, end time, duration).

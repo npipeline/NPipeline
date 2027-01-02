@@ -134,7 +134,7 @@ public sealed class ErrorHandlingService : IErrorHandlingService
         ArgumentNullException.ThrowIfNull(executeAsync);
 
         var options = context.ExecutionConfiguration.GetResilienceOptions(nodeDefinition.Id);
-        var policy = ResilienceRuntime.ResolvePolicy(context, nodeDefinition.Id);
+        var policy = context.ExecutionConfiguration.GetResiliencePolicy(nodeDefinition.Id);
 
         // Only a node that could be executed again needs to know whether input reached it; the tracking costs a
         // wrapper around each of its inputs.

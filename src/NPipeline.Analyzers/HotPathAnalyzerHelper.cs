@@ -11,7 +11,7 @@ internal static class HotPathAnalyzerHelper
 {
     private static readonly HashSet<string> HotPathMethodNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ExecuteAsync", "TransformAsync", "ConsumeAsync", "OpenStream",
+        "ExecuteAsync", "TransformAsync", "ConsumeAsync", "OpenStream", "JoinAsync", "AggregateAsync",
         "ProcessAsync", "RunAsync", "HandleAsync", "Execute", "Process", "Run", "Handle",
     };
 

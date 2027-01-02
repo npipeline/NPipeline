@@ -39,15 +39,6 @@ public sealed class NullLineageTests
     }
 
     [Fact]
-    public void NullLineage_PrepareInputWithLineageContext_ReturnsOriginalInput()
-    {
-        var service = NullLineage.Instance;
-        var source = new DataStream<int>(Array.Empty<int>().ToAsyncEnumerable(), "test");
-        var (unwrapped, _) = service.PrepareInputWithLineageContext(source);
-        Assert.Same(source, unwrapped);
-    }
-
-    [Fact]
     public void NullLineage_WrapNodeOutput_ReturnsOriginalStream()
     {
         var service = NullLineage.Instance;

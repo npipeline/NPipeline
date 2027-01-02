@@ -25,4 +25,7 @@ public abstract class AIInvocationException : PipelineException
 
     /// <summary>Gets the provider request identifier.</summary>
     public string? RequestId { get; init; }
+
+    /// <inheritdoc />
+    public override string ErrorCode => ErrorCodes.AIInvocationFailed;
 }

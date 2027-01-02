@@ -43,10 +43,7 @@ public sealed class ParallelExecutionStrategy : BlockingParallelStrategy
         CancellationToken cancellationToken = default)
     {
         // Determine which queue policy to use
-        var queuePolicy = BoundedQueuePolicy.Block;
-
-        if (context.NodeEnvironment.NodeExecutionScopeRegistry.TryGetNodeExecutionAnnotation(nodeId, out var opt) && opt is ParallelOptions po)
-            queuePolicy = po.QueuePolicy;
+        var queuePolicy = context.NodeEnvironment.NodeOptions.Get<ParallelOptions>(nodeId)?.QueuePolicy ?? BoundedQueuePolicy.Block;
 
         // Delegate to the appropriate strategy. Drop strategies are stateless and cached per instance
         // to avoid per-call allocations on repeated pipeline runs.
@@ -75,10 +72,7 @@ public sealed class ParallelExecutionStrategy : BlockingParallelStrategy
         string nodeId,
         CancellationToken cancellationToken)
     {
-        var queuePolicy = BoundedQueuePolicy.Block;
-
-        if (context.NodeEnvironment.NodeExecutionScopeRegistry.TryGetNodeExecutionAnnotation(nodeId, out var opt) && opt is ParallelOptions po)
-            queuePolicy = po.QueuePolicy;
+        var queuePolicy = context.NodeEnvironment.NodeOptions.Get<ParallelOptions>(nodeId)?.QueuePolicy ?? BoundedQueuePolicy.Block;
 
         return queuePolicy switch
         {

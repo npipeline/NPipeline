@@ -23,7 +23,7 @@ public sealed class ParallelNodeConfigurationExtensionsTests
             .WithBlockingParallelism(builder, 4);
 
         // Act & Assert
-        _ = builder.NodeState.ExecutionAnnotations.Should().ContainKey(handle.Id);
+        _ = builder.NodeState.Options.GetOwn<ParallelOptions>(handle.Id).Should().NotBeNull();
     }
 
     #endregion
@@ -65,7 +65,7 @@ public sealed class ParallelNodeConfigurationExtensionsTests
         handle.WithBlockingParallelism(builder, 4);
 
         // Assert
-        _ = builder.NodeState.ExecutionAnnotations.Should().ContainKey(handle.Id);
+        _ = builder.NodeState.Options.GetOwn<ParallelOptions>(handle.Id).Should().NotBeNull();
     }
 
     [Fact]
@@ -129,7 +129,7 @@ public sealed class ParallelNodeConfigurationExtensionsTests
         handle.WithDropOldestParallelism(builder, 4);
 
         // Assert
-        _ = builder.NodeState.ExecutionAnnotations.Should().ContainKey(handle.Id);
+        _ = builder.NodeState.Options.GetOwn<ParallelOptions>(handle.Id).Should().NotBeNull();
     }
 
     [Fact]
@@ -182,7 +182,7 @@ public sealed class ParallelNodeConfigurationExtensionsTests
         handle.WithDropNewestParallelism(builder, 4);
 
         // Assert
-        _ = builder.NodeState.ExecutionAnnotations.Should().ContainKey(handle.Id);
+        _ = builder.NodeState.Options.GetOwn<ParallelOptions>(handle.Id).Should().NotBeNull();
     }
 
     [Fact]
@@ -226,7 +226,7 @@ public sealed class ParallelNodeConfigurationExtensionsTests
         handle.WithParallelism(builder, options, strategy);
 
         // Assert
-        _ = builder.NodeState.ExecutionAnnotations.Should().ContainKey(handle.Id);
+        _ = builder.NodeState.Options.GetOwn<ParallelOptions>(handle.Id).Should().NotBeNull();
     }
 
     [Fact]

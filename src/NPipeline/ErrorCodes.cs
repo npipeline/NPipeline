@@ -132,6 +132,9 @@ public static class ErrorCodes
     /// <summary>A node with the given name already exists.</summary>
     public const string NodeNameNotUnique = "NP0105";
 
+    /// <summary>The pipeline graph failed validation (<c>PipelineValidationException</c>).</summary>
+    public const string PipelineValidationFailed = "NP0106";
+
     #endregion
 
     #region Type System Errors (NP02xx)
@@ -204,6 +207,12 @@ public static class ErrorCodes
 
     /// <summary>Retry limit exhausted after maximum attempts (<c>RetryExhaustedException</c>).</summary>
     public const string RetryLimitExhausted = "NP0311";
+
+    /// <summary>A node's circuit breaker refused an attempt (<c>CircuitBreakerOpenException</c>).</summary>
+    public const string CircuitBreakerOpen = "NP0312";
+
+    /// <summary>A branch handler threw (<c>BranchHandlerException</c>).</summary>
+    public const string BranchHandlerFailed = "NP0313";
 
     #endregion
 
@@ -289,6 +298,12 @@ public static class ErrorCodes
     /// <summary>A pipeline context was used for a second run.</summary>
     public const string ContextAlreadyUsed = "NP0429";
 
+    /// <summary>An edge into a join does not say which input it feeds, and the types do not settle it.</summary>
+    public const string JoinInputSideUnknown = "NP0430";
+
+    /// <summary>A node instance does not implement the interface its kind and declared types require.</summary>
+    public const string NodeInterfaceMissing = "NP0431";
+
     #endregion
 
     #region Resource Management Errors (NP05xx)
@@ -303,6 +318,13 @@ public static class ErrorCodes
 
     /// <summary>Batch size must be greater than zero.</summary>
     public const string BatchSizeMustBeGreaterThanZero = "NP0504";
+
+    #endregion
+
+    #region Extension and Integration Errors (NP08xx)
+
+    /// <summary>A call to an AI provider failed (<c>AIInvocationException</c>).</summary>
+    public const string AIInvocationFailed = "NP0801";
 
     #endregion
 }

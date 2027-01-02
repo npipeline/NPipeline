@@ -248,18 +248,18 @@ public sealed class InefficientStringOperationsAnalyzerTests
         var code = """
                    using NPipeline.Nodes;
 
-                   public class TestAggregateNode : IAggregateNode<int>
+                   public class TestAggregateNode : IAggregateNode<int, int>
                    {
-                       public async Task<IDataStream<int>> ExecuteAsync(
-                           IDataStream<int> input, 
-                           PipelineContext context, 
+                       public async IAsyncEnumerable<int> AggregateAsync(
+                           IAsyncEnumerable<int> input,
+                           PipelineContext context,
                            CancellationToken cancellationToken)
                        {
                            // NP9104: String concatenation in aggregate node
-                           var message = "Processing " + input.Count + " items";
+                           var message = "Processing " + context.RunIdentity.RunId + " items";
                            await LogAsync(message);
                            
-                           return input;
+                           yield return 0;
                        }
                        
                        private async Task LogAsync(string message) { /* ... */ }

@@ -46,6 +46,29 @@ public static class NodeTimingDataStreamWrapper
         return new DataStream<T>(EnumerateWithInputWait(input, scope), input.StreamName);
     }
 
+    /// <summary>
+    ///     Measures the time a node spends waiting for one input.
+    /// </summary>
+    internal static IAsyncEnumerable<T> MeasureInputWait<T>(IAsyncEnumerable<T> input, IAutoObservabilityScope scope) =>
+        ReferenceEquals(scope, NodeExecutionScopeRegistry.NullScope)
+            ? input
+            : EnumerateWithInputWait(input, scope);
+
+    /// <summary>
+    ///     Measures the time a node spends waiting for either of two inputs. Waits that overlap are counted once.
+    /// </summary>
+    internal static (IAsyncEnumerable<T1> First, IAsyncEnumerable<T2> Second) MeasureInputWait<T1, T2>(
+        IAsyncEnumerable<T1> first,
+        IAsyncEnumerable<T2> second,
+        IAutoObservabilityScope scope)
+    {
+        if (ReferenceEquals(scope, NodeExecutionScopeRegistry.NullScope))
+            return (first, second);
+
+        var wait = new OverlappingWait(scope);
+        return (EnumerateWithOverlappingWait(first, wait), EnumerateWithOverlappingWait(second, wait));
+    }
+
     private static Func<IDataStream, IAutoObservabilityScope, IDataStream> BuildWrapInputWaitDelegate(Type dataType) =>
         typeof(NodeTimingDataStreamWrapper)
             .GetMethod(nameof(WrapInputWaitGeneric), BindingFlags.NonPublic | BindingFlags.Static)!
@@ -55,7 +78,7 @@ public static class NodeTimingDataStreamWrapper
     private static IDataStream WrapInputWaitGeneric<T>(IDataStream input, IAutoObservabilityScope scope) => WrapInputWait((IDataStream<T>)input, scope);
 
     private static async IAsyncEnumerable<T> EnumerateWithInputWait<T>(
-        IDataStream<T> input,
+        IAsyncEnumerable<T> input,
         IAutoObservabilityScope scope,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
@@ -85,6 +108,61 @@ public static class NodeTimingDataStreamWrapper
                 yield break;
 
             yield return enumerator.Current;
+        }
+    }
+
+    private static async IAsyncEnumerable<T> EnumerateWithOverlappingWait<T>(
+        IAsyncEnumerable<T> input,
+        OverlappingWait wait,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+#pragma warning disable CA2007 // As above
+        await using var enumerator = input.WithCancellation(cancellationToken).ConfigureAwait(false).GetAsyncEnumerator();
+#pragma warning restore CA2007
+
+        while (true)
+        {
+            bool hasNext;
+            wait.Begin();
+
+            try
+            {
+                hasNext = await enumerator.MoveNextAsync();
+            }
+            finally
+            {
+                wait.End();
+            }
+
+            if (!hasNext)
+                yield break;
+
+            yield return enumerator.Current;
+        }
+    }
+
+    private sealed class OverlappingWait(IAutoObservabilityScope scope)
+    {
+        private readonly object _gate = new();
+        private int _pending;
+        private long _start;
+
+        public void Begin()
+        {
+            lock (_gate)
+            {
+                if (_pending++ == 0)
+                    _start = Stopwatch.GetTimestamp();
+            }
+        }
+
+        public void End()
+        {
+            lock (_gate)
+            {
+                if (--_pending == 0)
+                    scope.AddInputWait(Stopwatch.GetElapsedTime(_start));
+            }
         }
     }
 }

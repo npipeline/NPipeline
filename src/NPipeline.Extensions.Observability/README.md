@@ -160,7 +160,7 @@ public class MyPipeline : IPipelineDefinition
 
 **How it works**: When you use `.WithObservability()`, the system:
 
-1. Stores the observability options in the node's execution annotations
+1. Stores the observability options in the node's options
 2. Creates an `IAutoObservabilityScope` when the node starts executing
 3. Automatically records item counts, failures, and performance metrics
 4. Disposes the scope when the node completes, ensuring all metrics are captured

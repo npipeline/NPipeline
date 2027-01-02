@@ -164,15 +164,17 @@ public class PortfolioAnalyticsCalculator : AdvancedAggregateNode<ValidatedTrade
     ///     Produces the final portfolio analytics result from the accumulator.
     ///     This transforms the accumulator state into formatted portfolio metrics.
     /// </summary>
+    /// <param name="key">The portfolio the result is for.</param>
+    /// <param name="window">The window that closed.</param>
     /// <param name="accumulator">The final portfolio analytics accumulator.</param>
     /// <returns>The portfolio analytics result with calculated metrics.</returns>
-    public override PortfolioAnalyticsResult GetResult(PortfolioAnalyticsAccumulator accumulator)
+    public override PortfolioAnalyticsResult GetResult(string key, IWindow window, PortfolioAnalyticsAccumulator accumulator)
     {
         if (accumulator.TradeCount == 0)
         {
             // Return empty result for empty accumulator
             return new PortfolioAnalyticsResult(
-                accumulator.PortfolioId,
+                key,
                 0m,
                 0m,
                 0m,
@@ -208,12 +210,12 @@ public class PortfolioAnalyticsCalculator : AdvancedAggregateNode<ValidatedTrade
         var sharpeRatio = CalculateSharpeRatio(portfolioReturn, portfolioVolatility);
 
         Console.WriteLine(
-            $"PortfolioAnalyticsCalculator: Final result for {accumulator.PortfolioId}: " +
+            $"PortfolioAnalyticsCalculator: Final result for {key}: " +
             $"return={portfolioReturn:P4}, volatility={portfolioVolatility:P4}, " +
             $"sharpe={sharpeRatio:F2}, assets={accumulator.AssetCount}, trades={accumulator.TradeCount}");
 
         return new PortfolioAnalyticsResult(
-            accumulator.PortfolioId,
+            key,
             accumulator.TotalValue,
             portfolioReturn,
             portfolioVolatility,

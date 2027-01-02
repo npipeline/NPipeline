@@ -37,10 +37,6 @@ public class MaintenanceEffectivenessAggregator : AdvancedAggregateNode<Enriched
 
     public override MaintenanceEffectivenessReport Accumulate(MaintenanceEffectivenessReport accumulator, EnrichedSensorData item)
     {
-        var deviceId = accumulator.DeviceId == string.Empty
-            ? item.JoinData.SensorReading.DeviceId
-            : accumulator.DeviceId;
-
         var maintenanceCount = accumulator.MaintenanceCount;
         var averageTempImprovement = accumulator.AverageTempImprovement;
         var totalSensorReadings = accumulator.TotalSensorReadings;
@@ -65,7 +61,7 @@ public class MaintenanceEffectivenessAggregator : AdvancedAggregateNode<Enriched
         }
 
         return new MaintenanceEffectivenessReport(
-            deviceId,
+            accumulator.DeviceId,
             maintenanceCount,
             averageTempImprovement,
             totalSensorReadings,
@@ -74,14 +70,16 @@ public class MaintenanceEffectivenessAggregator : AdvancedAggregateNode<Enriched
         );
     }
 
-    public override MaintenanceEffectivenessReport GetResult(MaintenanceEffectivenessReport accumulator)
+    public override MaintenanceEffectivenessReport GetResult(string key, IWindow window, MaintenanceEffectivenessReport accumulator)
     {
+        var report = accumulator with { DeviceId = key };
+
         if (_logger != null)
         {
-            _effectivenessReport(_logger, accumulator.DeviceId, accumulator.MaintenanceCount, accumulator.AverageTempImprovement,
-                accumulator.TotalSensorReadings, null);
+            _effectivenessReport(_logger, report.DeviceId, report.MaintenanceCount, report.AverageTempImprovement,
+                report.TotalSensorReadings, null);
         }
 
-        return accumulator;
+        return report;
     }
 }

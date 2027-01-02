@@ -41,8 +41,8 @@ public static class WatermarkAwareStreamExtensions
     /// <param name="watermarkGenerator">The watermark generator to use.</param>
     /// <param name="watermarkInterval">The interval at which to emit watermarks.</param>
     /// <param name="timestampExtractor">
-    ///     Optional extractor used to resolve event time for items that don't implement <see cref="ITimestamped" />.
-    ///     When null, arrival time is used for such items.</param>
+    ///     Optional extractor that resolves an item's event time, overriding <see cref="ITimestamped" />.
+    ///     When null, items that aren't <see cref="ITimestamped" /> use their arrival time.</param>
     /// <param name="cancellationToken"></param>
     /// <returns>A watermark-aware stream.</returns>
     public static async IAsyncEnumerable<StreamItem<T>> WithWatermarks<T>(
@@ -57,7 +57,7 @@ public static class WatermarkAwareStreamExtensions
 
         await foreach (var item in source.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            // Resolve the item's event time: ITimestamped, else the extractor, else arrival time.
+            // Resolve the item's event time: the extractor, else ITimestamped, else arrival time.
             var timestamp = TimestampUtils.ResolveEventTime(item, timestampExtractor);
 
             watermarkGenerator.Update(timestamp);
@@ -126,8 +126,8 @@ public static class WatermarkAwareStreamExtensions
     /// <typeparam name="T">The type of the data items.</typeparam>
     /// <param name="source">The watermark-aware stream.</param>
     /// <param name="timestampExtractor">
-    ///     Optional extractor used to resolve event time for items that don't implement <see cref="ITimestamped" />.
-    ///     When null, arrival time is used for such items.</param>
+    ///     Optional extractor that resolves an item's event time, overriding <see cref="ITimestamped" />.
+    ///     When null, items that aren't <see cref="ITimestamped" /> use their arrival time.</param>
     /// <param name="cancellationToken"></param>
     /// <returns>A stream with late data filtered out.</returns>
     public static async IAsyncEnumerable<StreamItem<T>> FilterLateData<T>(

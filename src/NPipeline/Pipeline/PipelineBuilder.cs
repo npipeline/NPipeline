@@ -250,10 +250,11 @@ public sealed partial class PipelineBuilder
     }
 
     /// <summary>
-    ///     Adds a join node to the pipeline.
+    ///     Adds a join node to the pipeline. Connect its inputs through <see cref="JoinNodeHandle{TIn1, TIn2, TOut}.Left" /> and
+    ///     <see cref="JoinNodeHandle{TIn1, TIn2, TOut}.Right" />.
     /// </summary>
     /// <param name="name">Optional node name. If not provided, an auto-generated name will be used.</param>
-    public JoinNodeHandle<TIn1, TIn2, TOut> AddJoin<TNode, TIn1, TIn2, TOut>(string? name = null) where TNode : IJoinNode
+    public JoinNodeHandle<TIn1, TIn2, TOut> AddJoin<TNode, TIn1, TIn2, TOut>(string? name = null) where TNode : IJoinNode<TIn1, TIn2, TOut>
     {
         name ??= GenerateUniqueNodeName(typeof(TNode).Name);
         var handle = RegisterNode(name, NodeKind.Join, typeof(TNode), typeof(TIn1), typeof(TOut), static (id, def) => new JoinNodeHandle<TIn1, TIn2, TOut>(id));
@@ -265,8 +266,7 @@ public sealed partial class PipelineBuilder
     ///     Adds an aggregate node to the pipeline.
     /// </summary>
     /// <param name="name">Optional node name. If not provided, an auto-generated name will be used.</param>
-    public AggregateNodeHandle<TIn, TResult> AddAggregate<TNode, TIn, TKey, TAccumulate, TResult>(string? name = null)
-        where TNode : IAggregateNode where TKey : notnull
+    public AggregateNodeHandle<TIn, TResult> AddAggregate<TNode, TIn, TResult>(string? name = null) where TNode : IAggregateNode<TIn, TResult>
     {
         name ??= GenerateUniqueNodeName(typeof(TNode).Name);
 
@@ -275,17 +275,20 @@ public sealed partial class PipelineBuilder
     }
 
     /// <summary>
+    ///     Adds an aggregate node whose accumulator and result types differ to the pipeline.
+    /// </summary>
+    /// <param name="name">Optional node name. If not provided, an auto-generated name will be used.</param>
+    public AggregateNodeHandle<TIn, TResult> AddAggregate<TNode, TIn, TKey, TAccumulate, TResult>(string? name = null)
+        where TNode : IAggregateNode<TIn, TResult> where TKey : notnull =>
+        AddAggregate<TNode, TIn, TResult>(name);
+
+    /// <summary>
     ///     Adds a simplified aggregate node to the pipeline where the accumulator and result types are the same.
     /// </summary>
     /// <param name="name">Optional node name. If not provided, an auto-generated name will be used.</param>
     public AggregateNodeHandle<TIn, TResult> AddAggregate<TNode, TIn, TKey, TResult>(string? name = null)
-        where TNode : IAggregateNode where TKey : notnull
-    {
-        name ??= GenerateUniqueNodeName(typeof(TNode).Name);
-
-        return RegisterNode(name, NodeKind.Aggregate, typeof(TNode), typeof(TIn), typeof(TResult),
-            static (id, def) => new AggregateNodeHandle<TIn, TResult>(id));
-    }
+        where TNode : IAggregateNode<TIn, TResult> where TKey : notnull =>
+        AddAggregate<TNode, TIn, TResult>(name);
 
     /// <summary>
     ///     Registers a pre-configured node instance to be used at execution time.
@@ -497,20 +500,17 @@ public sealed partial class PipelineBuilder
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
-        ConnectionState.Edges.Add(new Edge(source.Id, target.Id, sourceOutputName, targetInputName));
+        ConnectionState.Edges.Add(new Edge(source.Id, target.Id, sourceOutputName, targetInputName, (target as IJoinInputHandle)?.Side));
         return this;
     }
 
     /// <summary>
-    ///     Connects a source/transform/aggregate node to a join node's first input.
-    ///     The join node type parameter order is JoinNodeHandle&lt;TIn1, TIn2, TOut&gt;.
+    ///     Connects a node to a join's left input, which its output type matches.
     /// </summary>
     /// <remarks>
-    ///     This overload is used when connecting to a join where the source data type matches TIn1 (first input).
-    ///     The type parameters ensure compile-time verification that the output type matches the join's input type.
-    ///     Note: If a join has identical input types (TIn1 == TIn2), overload resolution will be ambiguous
-    ///     and the compiler will report an error. This is by design - joins with identical input types should
-    ///     differentiate their inputs through separate source node instances with distinct identities (e.g., s1, s2).
+    ///     When both inputs of the join have the same type, this call is ambiguous and does not compile. Connect to
+    ///     <see cref="JoinNodeHandle{TIn1, TIn2, TOut}.Left" /> or <see cref="JoinNodeHandle{TIn1, TIn2, TOut}.Right" />, which
+    ///     work for every join.
     /// </remarks>
     public PipelineBuilder Connect<TData, TIn2, TOut>(
         IOutputNodeHandle<TData> source,
@@ -518,22 +518,17 @@ public sealed partial class PipelineBuilder
         string? sourceOutputName = null,
         string? targetInputName = null)
     {
-        ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
-        ConnectionState.Edges.Add(new Edge(source.Id, target.Id, sourceOutputName, targetInputName));
-        return this;
+        return Connect(source, target.Left, sourceOutputName, targetInputName);
     }
 
     /// <summary>
-    ///     Connects a source/transform/aggregate node to a join node's second input.
-    ///     The join node type parameter order is JoinNodeHandle&lt;TIn1, TIn2, TOut&gt;.
+    ///     Connects a node to a join's right input, which its output type matches.
     /// </summary>
     /// <remarks>
-    ///     This overload is used when connecting to a join where the source data type matches TIn2 (second input).
-    ///     The type parameters ensure compile-time verification that the output type matches the join's input type.
-    ///     Note: If a join has identical input types (TIn1 == TIn2), overload resolution will be ambiguous
-    ///     and the compiler will report an error. This is by design - joins with identical input types should
-    ///     differentiate their inputs through separate source node instances with distinct identities (e.g., s1, s2).
+    ///     When both inputs of the join have the same type, this call is ambiguous and does not compile. Connect to
+    ///     <see cref="JoinNodeHandle{TIn1, TIn2, TOut}.Left" /> or <see cref="JoinNodeHandle{TIn1, TIn2, TOut}.Right" />, which
+    ///     work for every join.
     /// </remarks>
     public PipelineBuilder Connect<TIn1, TData, TOut>(
         IOutputNodeHandle<TData> source,
@@ -541,10 +536,8 @@ public sealed partial class PipelineBuilder
         string? sourceOutputName = null,
         string? targetInputName = null)
     {
-        ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
-        ConnectionState.Edges.Add(new Edge(source.Id, target.Id, sourceOutputName, targetInputName));
-        return this;
+        return Connect(source, target.Right, sourceOutputName, targetInputName);
     }
 
     #endregion

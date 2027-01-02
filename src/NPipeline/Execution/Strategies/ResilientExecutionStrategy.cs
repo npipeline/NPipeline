@@ -54,7 +54,7 @@ internal sealed class ResilientExecutionStrategy(IExecutionStrategy? innerStrate
 
         // Captured now: the stream is enumerated by a downstream consumer, long after this call returned.
         var options = context.ExecutionConfiguration.GetResilienceOptions(nodeId);
-        var policy = ResilienceRuntime.ResolvePolicy(context, nodeId);
+        var policy = context.ExecutionConfiguration.GetResiliencePolicy(nodeId);
 
         IDataStream<TOut> stream = new DataStream<TOut>(RunAsync(input, resumable, node, context, nodeId, options, policy, cancellationToken));
         context.RegisterForDisposal(stream);

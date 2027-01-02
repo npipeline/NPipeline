@@ -26,6 +26,11 @@ public abstract class PipelineException : Exception
     protected PipelineException(string message, Exception innerException) : base(message, innerException)
     {
     }
+
+    /// <summary>
+    ///     Gets the code that identifies the kind of error, in the <c>NPxxxx</c> form that <see cref="ErrorCodes" /> lists.
+    /// </summary>
+    public abstract string ErrorCode { get; }
 }
 
 /// <summary>
@@ -46,7 +51,6 @@ public sealed class NodeExecutionException : PipelineException
     public NodeExecutionException(string nodeId, string message) : base($"Node '{nodeId}' execution failed: {message}")
     {
         NodeId = nodeId;
-        ErrorCode = "NODE_EXECUTION_ERROR";
     }
 
     /// <summary>
@@ -60,7 +64,6 @@ public sealed class NodeExecutionException : PipelineException
         : base($"Node '{nodeId}' execution failed: {message}", innerException)
     {
         NodeId = nodeId;
-        ErrorCode = "NODE_EXECUTION_ERROR";
     }
 
     /// <summary>
@@ -74,10 +77,8 @@ public sealed class NodeExecutionException : PipelineException
     /// </summary>
     public Guid? PipelineId { get; init; }
 
-    /// <summary>
-    ///     Gets the error code associated with this exception.
-    /// </summary>
-    public string ErrorCode { get; }
+    /// <inheritdoc />
+    public override string ErrorCode => ErrorCodes.PipelineExecutionFailedAtNode;
 }
 
 /// <summary>
@@ -91,7 +92,6 @@ public sealed class PipelineExecutionException : PipelineException
     /// </summary>
     public PipelineExecutionException() : base("Pipeline execution failed.")
     {
-        ErrorCode = "PIPELINE_EXECUTION_ERROR";
     }
 
     /// <summary>
@@ -100,7 +100,6 @@ public sealed class PipelineExecutionException : PipelineException
     /// <param name="message">The message that describes the error.</param>
     public PipelineExecutionException(string message) : base($"Pipeline execution failed: {message}")
     {
-        ErrorCode = "PIPELINE_EXECUTION_ERROR";
     }
 
     /// <summary>
@@ -111,13 +110,10 @@ public sealed class PipelineExecutionException : PipelineException
     /// <param name="innerException">The exception that is the cause of the current exception.</param>
     public PipelineExecutionException(string message, Exception innerException) : base($"Pipeline execution failed: {message}", innerException)
     {
-        ErrorCode = "PIPELINE_EXECUTION_ERROR";
     }
 
-    /// <summary>
-    ///     Gets the error code associated with this exception.
-    /// </summary>
-    public string ErrorCode { get; }
+    /// <inheritdoc />
+    public override string ErrorCode => ErrorCodes.PipelineExecutionFailed;
 }
 
 /// <summary>
@@ -131,7 +127,6 @@ public sealed class RetryExhaustedException : PipelineException
     /// </summary>
     public RetryExhaustedException() : base("Retry attempts exhausted.")
     {
-        ErrorCode = ErrorCodes.RetryLimitExhausted;
         NodeId = string.Empty;
     }
 
@@ -141,7 +136,6 @@ public sealed class RetryExhaustedException : PipelineException
     /// <param name="message">The message that describes the error.</param>
     public RetryExhaustedException(string message) : base(message)
     {
-        ErrorCode = ErrorCodes.RetryLimitExhausted;
         NodeId = string.Empty;
     }
 
@@ -153,7 +147,6 @@ public sealed class RetryExhaustedException : PipelineException
     /// <param name="innerException">The exception that is the cause of the current exception.</param>
     public RetryExhaustedException(string message, Exception innerException) : base(message, innerException)
     {
-        ErrorCode = ErrorCodes.RetryLimitExhausted;
         NodeId = string.Empty;
     }
 
@@ -168,7 +161,6 @@ public sealed class RetryExhaustedException : PipelineException
     {
         NodeId = nodeId;
         AttemptCount = attemptCount;
-        ErrorCode = ErrorCodes.RetryLimitExhausted;
     }
 
     /// <summary>
@@ -181,10 +173,8 @@ public sealed class RetryExhaustedException : PipelineException
     /// </summary>
     public int AttemptCount { get; }
 
-    /// <summary>
-    ///     Gets the error code associated with this exception: <see cref="ErrorCodes.RetryLimitExhausted" /> (NP0311).
-    /// </summary>
-    public string ErrorCode { get; }
+    /// <inheritdoc />
+    public override string ErrorCode => ErrorCodes.RetryLimitExhausted;
 }
 
 /// <summary>
@@ -198,7 +188,6 @@ public sealed class CircuitBreakerOpenException : PipelineException
     /// </summary>
     public CircuitBreakerOpenException() : base("Circuit breaker is open and blocking execution.")
     {
-        ErrorCode = "CIRCUIT_BREAKER_OPEN";
     }
 
     /// <summary>
@@ -207,7 +196,6 @@ public sealed class CircuitBreakerOpenException : PipelineException
     /// <param name="message">The message that describes the error.</param>
     public CircuitBreakerOpenException(string message) : base(message)
     {
-        ErrorCode = "CIRCUIT_BREAKER_OPEN";
     }
 
     /// <summary>
@@ -218,7 +206,6 @@ public sealed class CircuitBreakerOpenException : PipelineException
     /// <param name="innerException">The exception that is the cause of the current exception.</param>
     public CircuitBreakerOpenException(string message, Exception innerException) : base(message, innerException)
     {
-        ErrorCode = "CIRCUIT_BREAKER_OPEN";
     }
 
     /// <summary>
@@ -232,7 +219,6 @@ public sealed class CircuitBreakerOpenException : PipelineException
     {
         NodeId = nodeId;
         State = state;
-        ErrorCode = "CIRCUIT_BREAKER_OPEN";
     }
 
     /// <summary>
@@ -246,10 +232,8 @@ public sealed class CircuitBreakerOpenException : PipelineException
     /// </summary>
     public CircuitState State { get; } = CircuitState.Open;
 
-    /// <summary>
-    ///     Gets the error code associated with this exception.
-    /// </summary>
-    public string ErrorCode { get; }
+    /// <inheritdoc />
+    public override string ErrorCode => ErrorCodes.CircuitBreakerOpen;
 }
 
 /// <summary>
@@ -294,10 +278,8 @@ public sealed class DeadLetterSinkNotConfiguredException : PipelineException
     /// </summary>
     public string NodeId { get; }
 
-    /// <summary>
-    ///     Gets the error code associated with this exception.
-    /// </summary>
-    public string ErrorCode => ErrorCodes.DeadLetterSinkNotConfigured;
+    /// <inheritdoc />
+    public override string ErrorCode => ErrorCodes.DeadLetterSinkNotConfigured;
 
     /// <summary>
     ///     Creates the exception for a one-to-one join that dead-letters duplicate keys, found before the join read any item.
@@ -344,90 +326,8 @@ public sealed class DuplicateJoinKeyException : PipelineException
     /// </summary>
     public JoinInputSide Side { get; }
 
-    /// <summary>
-    ///     Gets the error code associated with this exception.
-    /// </summary>
-    public string ErrorCode => ErrorCodes.DuplicateJoinKey;
-}
-
-/// <summary>
-///     Exception thrown when a node restart is requested.
-///     See <see href="~/docs/reference/api/exceptions.md#noderestartexception" /> for detailed documentation.
-/// </summary>
-public sealed class NodeRestartException : PipelineException
-{
-    /// <summary>
-    ///     Initializes a new instance of the <see cref="NodeRestartException" /> class with a specified error message.
-    /// </summary>
-    /// <param name="message">The message that describes the error.</param>
-    public NodeRestartException(string message) : base(message)
-    {
-        ErrorCode = "NODE_RESTART";
-    }
-
-    /// <summary>
-    ///     Initializes a new instance of the <see cref="NodeRestartException" /> class with a specified error message
-    ///     and a reference to the inner exception that is the cause of this exception.
-    /// </summary>
-    /// <param name="message">The message that describes the error.</param>
-    /// <param name="innerException">The exception that is the cause of the current exception.</param>
-    public NodeRestartException(string message, Exception innerException) : base(message, innerException)
-    {
-        ErrorCode = "NODE_RESTART";
-    }
-
-    /// <summary>
-    ///     Initializes a new instance of the <see cref="NodeRestartException" /> class with a cancellation token.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    /// <param name="cancellationToken">The cancellation token associated with the restart.</param>
-    public NodeRestartException(string message, CancellationToken cancellationToken) : base(message)
-    {
-        CancellationToken = cancellationToken;
-        ErrorCode = "NODE_RESTART";
-    }
-
-    /// <summary>
-    ///     Gets the cancellation token associated with the node restart.
-    /// </summary>
-    public CancellationToken CancellationToken { get; }
-
-    /// <summary>
-    ///     Gets the error code associated with this exception.
-    /// </summary>
-    public string ErrorCode { get; }
-}
-
-/// <summary>
-///     Exception thrown when the maximum number of node restart attempts is exceeded.
-///     See <see href="~/docs/reference/api/exceptions.md#maxnoderestartattemptsexceededexception" /> for detailed documentation.
-/// </summary>
-public sealed class MaxNodeRestartAttemptsExceededException : PipelineException
-{
-    /// <summary>
-    ///     Initializes a new instance of the <see cref="MaxNodeRestartAttemptsExceededException" /> class with a specified error message.
-    /// </summary>
-    /// <param name="message">The message that describes the error.</param>
-    public MaxNodeRestartAttemptsExceededException(string message) : base(message)
-    {
-        ErrorCode = "MAX_NODE_RESTART_ATTEMPTS_EXCEEDED";
-    }
-
-    /// <summary>
-    ///     Initializes a new instance of the <see cref="MaxNodeRestartAttemptsExceededException" /> class with a specified error message
-    ///     and a reference to the inner exception that is the cause of this exception.
-    /// </summary>
-    /// <param name="message">The message that describes the error.</param>
-    /// <param name="innerException">The exception that is the cause of the current exception.</param>
-    public MaxNodeRestartAttemptsExceededException(string message, Exception innerException) : base(message, innerException)
-    {
-        ErrorCode = "MAX_NODE_RESTART_ATTEMPTS_EXCEEDED";
-    }
-
-    /// <summary>
-    ///     Gets the error code associated with this exception.
-    /// </summary>
-    public string ErrorCode { get; }
+    /// <inheritdoc />
+    public override string ErrorCode => ErrorCodes.DuplicateJoinKey;
 }
 
 /// <summary>
@@ -476,7 +376,6 @@ public sealed class BranchHandlerException : PipelineException
         NodeId = nodeId;
         BranchIndex = branchIndex;
         FailedBranchIndexes = [branchIndex];
-        ErrorCode = "BRANCH_HANDLER_FAILED";
     }
 
     /// <summary>
@@ -493,7 +392,6 @@ public sealed class BranchHandlerException : PipelineException
         BranchIndex = branchIndex;
         FailedBranchIndexes = [branchIndex];
         FailedItem = failedItem;
-        ErrorCode = "BRANCH_HANDLER_FAILED";
     }
 
     /// <summary>
@@ -517,8 +415,6 @@ public sealed class BranchHandlerException : PipelineException
     /// </summary>
     public object? FailedItem { get; }
 
-    /// <summary>
-    ///     Gets the error code associated with this exception.
-    /// </summary>
-    public string ErrorCode { get; }
+    /// <inheritdoc />
+    public override string ErrorCode => ErrorCodes.BranchHandlerFailed;
 }

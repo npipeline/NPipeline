@@ -1,4 +1,6 @@
+using NPipeline.Configuration;
 using NPipeline.Graph;
+using NPipeline.Graph.Validation;
 using NPipeline.Pipeline;
 
 namespace NPipeline.Extensions.Parallelism;
@@ -57,12 +59,53 @@ public sealed record ParallelOptions(
     int? OutputBufferCapacity = null,
     bool PreserveOrdering = true,
     TimeSpan? MetricsInterval = null,
-    bool EnableInputWaitTiming = false)
+    bool EnableInputWaitTiming = false) : INodeOptions
 {
     /// <summary>
     ///     Gets the effective metrics interval, defaulting to 1 second if not specified.
     /// </summary>
     public TimeSpan EffectiveMetricsInterval => MetricsInterval ?? TimeSpan.FromSeconds(1);
+
+    /// <inheritdoc />
+    public IEnumerable<ValidationIssue> Validate(NodeDefinition node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+
+        if (MaxQueueLength is null && MaxDegreeOfParallelism > 4)
+        {
+            yield return Warning(
+                $"Node '{node.Name}' has high parallelism ({MaxDegreeOfParallelism}) but no queue limit (MaxQueueLength is null). " +
+                "This could cause unbounded memory growth if the upstream producer is faster than this node can process. " +
+                "Consider setting MaxQueueLength to prevent memory issues.");
+        }
+
+        if (PreserveOrdering && MaxDegreeOfParallelism > 8)
+        {
+            yield return Warning(
+                $"Node '{node.Name}' preserves ordering with high parallelism ({MaxDegreeOfParallelism}). " +
+                "This may cause significant output buffering and latency as items must be reordered. " +
+                "If ordering is not critical, consider .AllowUnorderedOutput() to improve throughput.");
+        }
+
+        if (QueuePolicy is BoundedQueuePolicy.DropOldest or BoundedQueuePolicy.DropNewest && MaxQueueLength is null)
+        {
+            yield return Warning(
+                $"Node '{node.Name}' uses drop queue policy ({QueuePolicy}) but MaxQueueLength is not set. " +
+                "The drop policy will have no effect without a bounded queue. " +
+                "Either set MaxQueueLength or use BoundedQueuePolicy.Block (the default).");
+        }
+
+        if (MaxDegreeOfParallelism > Environment.ProcessorCount * 4)
+        {
+            yield return Warning(
+                $"Node '{node.Name}' has very high parallelism ({MaxDegreeOfParallelism}), " +
+                $"which is {(double)MaxDegreeOfParallelism.Value / Environment.ProcessorCount:F1}x the processor count. " +
+                "This may indicate an error in configuration or be intentional for I/O-bound workloads. " +
+                "Verify this is the intended parallelism level.");
+        }
+
+        static ValidationIssue Warning(string message) => new(ValidationSeverity.Warning, message, "Parallelism");
+    }
 }
 
 /// <summary>
@@ -80,7 +123,7 @@ public static class ParallelPipelineBuilderExtensions
     /// <returns>The pipeline builder for method chaining.</returns>
     public static PipelineBuilder WithParallelOptions(this PipelineBuilder builder, NodeHandle handle, ParallelOptions options)
     {
-        builder.SetNodeExecutionOption(handle.Id, options);
+        builder.SetNodeOptions(handle, options);
         return builder;
     }
 }

@@ -192,7 +192,7 @@ The sample generates a comprehensive risk dashboard showing:
 
 1. Create accumulator and result models
 2. Implement `AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult>`
-3. Define `CreateAccumulator()`, `Accumulate()`, and `GetResult()` methods
+3. Define `CreateAccumulator()`, `Accumulate()`, and `GetResult()` methods. `GetResult()` receives the group's key and window, so the accumulator doesn't have to carry them
 4. Add to pipeline definition
 
 ### Custom Window Strategies

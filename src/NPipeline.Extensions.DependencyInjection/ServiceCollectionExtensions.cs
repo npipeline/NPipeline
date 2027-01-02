@@ -115,7 +115,6 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<ILineage>(_ => NullLineage.Instance);
         services.TryAddScoped<DataStreamWrapperService>();
         services.TryAddScoped<INodeExecutor, NodeExecutor>();
-        services.TryAddScoped<IExecutionAnnotationsService, ExecutionAnnotationsService>();
         services.TryAddScoped<ITopologyService, TopologyService>();
         services.TryAddScoped<INodeInstantiationService, NodeInstantiationService>();
         services.TryAddTransient<IErrorHandlingService, ErrorHandlingService>();

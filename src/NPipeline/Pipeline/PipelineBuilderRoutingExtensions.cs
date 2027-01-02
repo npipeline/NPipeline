@@ -1,5 +1,4 @@
 using NPipeline.DataFlow.Routing;
-using NPipeline.Execution.Annotations;
 using NPipeline.Graph;
 using NPipeline.Nodes;
 
@@ -61,7 +60,10 @@ public static class PipelineBuilderRoutingExtensions
     /// <param name="route">The route node handle.</param>
     /// <param name="target">The target input node handle.</param>
     /// <param name="predicate">Condition that determines whether an item is routed to this output.</param>
-    /// <param name="sourceOutputName">Optional route output name. Defaults to the target node ID.</param>
+    /// <param name="sourceOutputName">
+    ///     Optional route output name. Defaults to the target node ID, followed by <c>.left</c> or <c>.right</c> for an input of a
+    ///     join.
+    /// </param>
     /// <param name="targetInputName">Optional target input name for nodes with named inputs.</param>
     public static PipelineBuilder ConnectWhen<T>(
         this PipelineBuilder builder,
@@ -78,7 +80,13 @@ public static class PipelineBuilderRoutingExtensions
 
         EnsureRouteNode(builder, route.Id, nameof(ConnectWhen));
 
-        var outputName = sourceOutputName ?? target.Id;
+        var outputName = sourceOutputName ?? (target as IJoinInputHandle)?.Side switch
+        {
+            JoinInputSide.Left => $"{target.Id}.left",
+            JoinInputSide.Right => $"{target.Id}.right",
+            _ => target.Id,
+        };
+
         var options = GetOrCreateRouteOptions<T>(builder, route.Id);
         options.When(outputName, predicate);
 
@@ -115,19 +123,19 @@ public static class PipelineBuilderRoutingExtensions
 
     private static RouteOptions<T> GetOrCreateRouteOptions<T>(PipelineBuilder builder, string nodeId)
     {
-        var key = ExecutionAnnotationKeys.RouteOptionsForNode(nodeId);
+        var existing = builder.NodeState.Options.GetOwn<IRouteOptions>(nodeId);
 
-        if (builder.NodeState.ExecutionAnnotations.TryGetValue(key, out var existing))
+        if (existing is RouteOptions<T> typedOptions)
+            return typedOptions;
+
+        if (existing is not null)
         {
-            if (existing is RouteOptions<T> typedOptions)
-                return typedOptions;
-
             throw new InvalidOperationException(
                 $"Route options for node '{nodeId}' were configured with type '{existing.GetType().Name}', expected '{typeof(RouteOptions<T>).Name}'.");
         }
 
         var options = new RouteOptions<T>();
-        builder.SetNodeExecutionOption(key, options);
+        builder.SetNodeOptions(nodeId, options);
         return options;
     }
 

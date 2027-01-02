@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Threading.Channels;
 using NPipeline.Configuration;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
@@ -136,20 +135,6 @@ public sealed class LineageService : ILineage
     }
 
     /// <inheritdoc />
-    public (IDataStream unwrappedInput, IAsyncEnumerable<object?> inputLineageContext) PrepareInputWithLineageContext(
-        IDataStream source,
-        CancellationToken ct = default)
-    {
-        var dataChannel = Channel.CreateUnbounded<object?>(new UnboundedChannelOptions { SingleWriter = true });
-        var contextChannel = Channel.CreateUnbounded<object?>(new UnboundedChannelOptions { SingleWriter = true });
-
-        _ = PumpInputWithLineageContextAsync(source.ToAsyncEnumerable(ct), dataChannel.Writer, contextChannel.Writer, ct);
-
-        IDataStream unwrapped = new DataStream<object?>(dataChannel.Reader.ReadAllAsync(ct), $"Unwrapped_{source.StreamName}");
-        return (unwrapped, contextChannel.Reader.ReadAllAsync(ct));
-    }
-
-    /// <inheritdoc />
     public IDataStream WrapNodeOutput(IDataStream output, string currentNodeId, Guid pipelineId, string? pipelineName, LineageOptions? options,
         LineageOutcomeReason outcome, CancellationToken ct = default)
     {
@@ -196,52 +181,10 @@ public sealed class LineageService : ILineage
         var outType = output.GetDataType();
         var wrapDel = CollectibleAwareCache.GetOrAdd(WrapNodeOutputsFromInputDelegates, outType, outType.IsCollectible, static t => BuildWrapNodeOutputFromInputDelegate(t));
 
-        var rawAsync = output.ToAsyncEnumerable(ct);
-
-        var castMethod =
-            typeof(LineageService).GetMethod(nameof(CastAsyncEnumerable), BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(outType);
-
-        var typedAsync = castMethod.Invoke(null, [rawAsync])!;
-
-        var wrappedStream = wrapDel(typedAsync, inputLineageContext, currentNodeId, pipelineId, pipelineName, options, outcome, lineageMapperType, ct);
+        // A stream of T implements IAsyncEnumerable<T>, which is what the delegate casts it to.
+        var wrappedStream = wrapDel(output, inputLineageContext, currentNodeId, pipelineId, pipelineName, options, outcome, lineageMapperType, ct);
         var lineagePipeType = typeof(DataStream<>).MakeGenericType(typeof(LineagePacket<>).MakeGenericType(outType));
         return (IDataStream)Activator.CreateInstance(lineagePipeType, wrappedStream, $"LineageMapped_{currentNodeId}")!;
-    }
-
-    private static async Task PumpInputWithLineageContextAsync(
-        IAsyncEnumerable<object?> source,
-        ChannelWriter<object?> dataWriter,
-        ChannelWriter<object?> contextWriter,
-        CancellationToken ct)
-    {
-        try
-        {
-            await foreach (var item in source.WithCancellation(ct).ConfigureAwait(false))
-            {
-                if (item is ILineageEnvelope envelope)
-                {
-                    await contextWriter.WriteAsync(item, ct).ConfigureAwait(false);
-                    await dataWriter.WriteAsync(envelope.Data, ct).ConfigureAwait(false);
-                    continue;
-                }
-
-                await contextWriter.WriteAsync(new RawInputContext(item), ct).ConfigureAwait(false);
-                await dataWriter.WriteAsync(item, ct).ConfigureAwait(false);
-            }
-
-            contextWriter.TryComplete();
-            dataWriter.TryComplete();
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            contextWriter.TryComplete();
-            dataWriter.TryComplete();
-        }
-        catch (Exception ex)
-        {
-            contextWriter.TryComplete(ex);
-            dataWriter.TryComplete(ex);
-        }
     }
 
     private static IAsyncEnumerable<T> CastAsyncEnumerable<T>(IAsyncEnumerable<object?> source)
@@ -760,9 +703,6 @@ public sealed class LineageService : ILineage
                 context);
         }
 
-        if (context is RawInputContext raw)
-            return new InputLineageEntry(raw.Data, Guid.Empty, [], [], true, false, null);
-
         return new InputLineageEntry(context, Guid.Empty, [], [], true, false, null);
     }
 
@@ -883,8 +823,6 @@ public sealed class LineageService : ILineage
 
         await Task.CompletedTask.ConfigureAwait(false);
     }
-
-    private sealed record RawInputContext(object? Data);
 
     private sealed record InputLineageEntry(
         object? Data,

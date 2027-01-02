@@ -21,8 +21,7 @@ namespace NPipeline.State;
 ///     <para>
 ///         <strong>Usage Pattern:</strong>
 ///         Assign an implementation to <see cref="PipelineContext.StateManager" />, or supply one for every run of a
-///         pipeline with the <c>ExecutionAnnotationKeys.GlobalStateManager</c> builder annotation, which setup
-///         applies to that property.
+///         pipeline with <see cref="PipelineBuilder.SetGlobalStateManager" />.
 ///     </para>
 ///     <para>
 ///         <strong>Alternative to Context Dictionaries:</strong>

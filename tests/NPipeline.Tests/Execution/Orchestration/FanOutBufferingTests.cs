@@ -52,14 +52,14 @@ public sealed class FanOutBufferingTests
 
     [Theory]
     [InlineData(64, 64)]
-    [InlineData(0, null)]
-    public async Task TheGlobalCapacity_ReplacesTheDefault(int configured, int? expected)
+    [InlineData(null, null)]
+    public async Task TheGlobalCapacity_ReplacesTheDefault(int? configured, int? expected)
     {
         var metrics = await RunAsync(b =>
         {
             var s = AddSource(b, "s");
             _ = b.Connect(s, AddSink(b, "k1", new CountingSink())).Connect(s, AddSink(b, "k2", new CountingSink()));
-            _ = b.SetGlobalAnnotation(ExecutionAnnotationKeys.GlobalBranchingCapacityKey, configured);
+            _ = b.WithGlobalBranchOptions(new BranchOptions(configured));
         });
 
         metrics.PerSubscriberCapacity.Should().Be(expected);
@@ -103,7 +103,7 @@ public sealed class FanOutBufferingTests
         var metrics = await RunAsync(b =>
         {
             UnboundedShapes["concatenated branches"](b);
-            _ = b.SetGlobalAnnotation(ExecutionAnnotationKeys.GlobalBranchingCapacityKey, 16);
+            _ = b.WithGlobalBranchOptions(new BranchOptions(16));
         });
 
         metrics.PerSubscriberCapacity.Should().BeNull();
@@ -154,19 +154,12 @@ public sealed class FanOutBufferingTests
             _ = b.Connect(s, left).Connect(s, right).Connect(left, merge).Connect(right, merge).Connect(merge, AddSink(b, "k", new CountingSink()));
         },
 
-        // The next three drain the source while the graph is still being started, before the sibling sink reads.
-        ["aggregate that returns one value"] = b =>
-        {
-            var s = AddSource(b, "s");
-            var sum = b.AddAggregate<SumNode, int, int, int>("sum");
-            _ = b.Connect(s, sum).Connect(sum, AddSink(b, "total", new CountingSink())).Connect(s, AddSink(b, "k", new CountingSink()));
-        },
-
-        ["join that reads ahead"] = b =>
+        // The next two drain the source while the graph is still being started, before the sibling sink reads.
+        ["join that reads one input first"] = b =>
         {
             var s = AddSource(b, "s");
             var other = b.AddSource(() => new[] { "x" }, "other");
-            var join = b.AddJoin<ReadAheadJoin, int, string, int>("join");
+            var join = b.AddJoin<OneSideFirstJoin, int, string, int>("join");
             _ = b.Connect(s, join).Connect(other, join).Connect(join, AddSink(b, "joined", new CountingSink()));
             _ = b.Connect(s, AddSink(b, "k", new CountingSink()));
         },
@@ -205,6 +198,13 @@ public sealed class FanOutBufferingTests
             var s = b.AddTransform<ConcatenatingTransform, int, int>("s");
             _ = b.Connect(first, s).Connect(second, s);
             _ = b.Connect(s, AddSink(b, "k1", new CountingSink())).Connect(s, AddSink(b, "k2", new CountingSink()));
+        },
+
+        ["aggregate that returns one value"] = b =>
+        {
+            var s = AddSource(b, "s");
+            var sum = b.AddAggregate<SumNode, int, int, int>("sum");
+            _ = b.Connect(s, sum).Connect(sum, AddSink(b, "total", new CountingSink())).Connect(s, AddSink(b, "k", new CountingSink()));
         },
 
         ["streaming aggregate beside a sink"] = b =>
@@ -311,16 +311,17 @@ public sealed class FanOutBufferingTests
         }
     }
 
-    private sealed class SumNode : IAggregateNode
+    private sealed class SumNode : IAggregateNode<int, int>
     {
-        public async ValueTask<object?> ExecuteAsync(IAsyncEnumerable<object?> inputStream, CancellationToken cancellationToken = default)
+        public async IAsyncEnumerable<int> AggregateAsync(IAsyncEnumerable<int> input, PipelineContext context,
+            [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var sum = 0;
 
-            await foreach (var item in inputStream.WithCancellation(cancellationToken))
-                sum += (int)item!;
+            await foreach (var item in input.WithCancellation(cancellationToken))
+                sum += item;
 
-            return sum;
+            yield return sum;
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -336,20 +337,17 @@ public sealed class FanOutBufferingTests
         public override int Accumulate(int accumulator, int item) => accumulator + 1;
     }
 
-    private sealed class ReadAheadJoin : IJoinNode
+    private sealed class OneSideFirstJoin : IJoinNode<int, string, int>
     {
-        public async ValueTask<IAsyncEnumerable<object?>> ExecuteAsync(IAsyncEnumerable<object?> inputStream, PipelineContext context,
-            CancellationToken cancellationToken = default)
+        public async IAsyncEnumerable<int> JoinAsync(IAsyncEnumerable<int> left, IAsyncEnumerable<string> right, PipelineContext context,
+            [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            var items = new List<object?>();
-
-            await foreach (var item in inputStream.WithCancellation(cancellationToken))
+            await foreach (var _ in right.WithCancellation(cancellationToken))
             {
-                if (item is int)
-                    items.Add(item);
             }
 
-            return items.ToAsyncEnumerable();
+            await foreach (var item in left.WithCancellation(cancellationToken))
+                yield return item;
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

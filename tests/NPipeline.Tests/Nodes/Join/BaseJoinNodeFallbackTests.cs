@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using NPipeline.Attributes.Nodes;
+using NPipeline.DataFlow;
 using NPipeline.Nodes;
 using NPipeline.Pipeline;
 
@@ -21,14 +22,7 @@ public sealed class BaseJoinNodeFallbackTests
             new UserProfile(3, "Charlie Profile"), // unmatched right
         }.ToAsyncEnumerable();
 
-        var stream = await node.ExecuteAsync(inputs, context);
-        var results = new List<UserProjection>();
-
-        await foreach (var item in stream)
-        {
-            item.Should().BeOfType<UserProjection>();
-            results.Add((UserProjection)item!);
-        }
+        var results = await node.JoinInOrder(inputs, context).ToListAsync();
 
         results.Should().HaveCount(3);
         results.Should().ContainEquivalentOf(new UserProjection(1, "Alice", "Alice's Profile"));

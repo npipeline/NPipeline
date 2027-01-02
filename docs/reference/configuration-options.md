@@ -255,7 +255,7 @@ Controls windowed aggregation behavior. Passed when configuring aggregate nodes.
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
 | `WindowAssigner` | `WindowAssigner` | *(required)* | Window strategy (tumbling, sliding). Window sizes and slides must be positive. |
-| `TimestampExtractor` | `TimestampExtractor<TIn>?` | `null` | Extracts event time from items. `null` = use arrival time for items that are not `ITimestamped`. |
+| `TimestampExtractor` | `TimestampExtractor<TIn>?` | `null` | Extracts event time from items, overriding `ITimestamped`. `null` = use `ITimestamped.Timestamp`, or arrival time for items that are not `ITimestamped`. |
 | `MaxOutOfOrderness` | `TimeSpan?` | 5 min | Grace period for late-arriving events. Must not be negative. The watermark is re-evaluated on every item. |
 
 ## PipelineContextConfiguration

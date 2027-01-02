@@ -11,7 +11,6 @@ namespace NPipeline.Execution;
 /// </summary>
 public sealed class NodeExecutionScopeRegistry
 {
-    private readonly ConcurrentDictionary<string, object> _nodeExecutionAnnotations = new();
     private readonly ConcurrentDictionary<string, NodeObservabilityRegistration> _nodeObservabilityScopes = new();
     private readonly ConcurrentDictionary<string, object> _runtimeAnnotations = new();
 
@@ -21,7 +20,6 @@ public sealed class NodeExecutionScopeRegistry
     public void Clear()
     {
         DisposeAllNodeScopes();
-        _nodeExecutionAnnotations.Clear();
         _runtimeAnnotations.Clear();
     }
 
@@ -57,35 +55,6 @@ public sealed class NodeExecutionScopeRegistry
         registration.Retire();
         registration.Scope.Dispose();
         registration.OnDisposed?.Invoke(registration.Scope, registration.Scope.GetFailureException());
-    }
-
-    /// <summary>
-    ///     Sets a node execution annotation.
-    /// </summary>
-    public void SetNodeExecutionAnnotation(string nodeId, object annotation)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(nodeId);
-        ArgumentNullException.ThrowIfNull(annotation);
-
-        _nodeExecutionAnnotations[nodeId] = annotation;
-    }
-
-    /// <summary>
-    ///     Tries to retrieve a node execution annotation.
-    /// </summary>
-    public bool TryGetNodeExecutionAnnotation(string nodeId, [NotNullWhen(true)] out object? annotation)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(nodeId);
-        return _nodeExecutionAnnotations.TryGetValue(nodeId, out annotation);
-    }
-
-    /// <summary>
-    ///     Removes a node execution annotation.
-    /// </summary>
-    public bool RemoveNodeExecutionAnnotation(string nodeId)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(nodeId);
-        return _nodeExecutionAnnotations.TryRemove(nodeId, out _);
     }
 
     /// <summary>

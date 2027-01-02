@@ -20,19 +20,6 @@ internal static class ResilienceRuntime
     public static int RepeatCeiling(int configuredLimit) => Math.Max(MaxPolicyRepeats, configuredLimit);
 
     /// <summary>
-    ///     The policy registered for <paramref name="nodeId" />, or else the pipeline's.
-    /// </summary>
-    public static IResiliencePolicy ResolvePolicy(PipelineContext context, string nodeId)
-    {
-        var key = ExecutionAnnotationKeys.NodeResiliencePolicyForNode(nodeId);
-
-        if (context.NodeEnvironment.NodeExecutionScopeRegistry.TryGetRuntimeAnnotation(key, out var annotation) && annotation is IResiliencePolicy nodePolicy)
-            return nodePolicy;
-
-        return context.ExecutionConfiguration.ResiliencePolicy;
-    }
-
-    /// <summary>
     ///     Raises a retry event for one of the three layers.
     /// </summary>
     public static void ReportRetry(PipelineContext context, string nodeId, RetryKind kind, int attempt, Exception failure)

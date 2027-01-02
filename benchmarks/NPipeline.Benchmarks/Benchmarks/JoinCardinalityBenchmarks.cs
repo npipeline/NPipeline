@@ -2,6 +2,7 @@ using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Order;
 using NPipeline.Attributes.Nodes;
 using NPipeline.Nodes;
+using NPipeline.Nodes.Internal;
 using NPipeline.Pipeline;
 
 namespace NPipeline.Benchmarks.Benchmarks;
@@ -15,7 +16,7 @@ namespace NPipeline.Benchmarks.Benchmarks;
 [RankColumn]
 public class JoinCardinalityBenchmarks
 {
-    private object[] _items = [];
+    private JoinInput<Order, Payment>[] _items = [];
 
     [Params(100_000, 1_000_000)]
     public int Keys { get; set; }
@@ -29,16 +30,16 @@ public class JoinCardinalityBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        _items = new object[Keys * 2];
+        _items = new JoinInput<Order, Payment>[Keys * 2];
         var index = 0;
 
         for (var i = 0; i < Keys + Lag; i++)
         {
             if (i < Keys)
-                _items[index++] = new Order(i);
+                _items[index++] = JoinInput<Order, Payment>.FromLeft(new Order(i));
 
             if (i >= Lag)
-                _items[index++] = new Payment(i - Lag);
+                _items[index++] = JoinInput<Order, Payment>.FromRight(new Payment(i - Lag));
         }
     }
 
@@ -48,20 +49,19 @@ public class JoinCardinalityBenchmarks
     [Benchmark(Description = "OneToOne")]
     public Task<long> OneToOne() => RunAsync(new OrderPaymentJoin { Cardinality = JoinCardinality.OneToOne });
 
-    private async Task<long> RunAsync(OrderPaymentJoin join)
+    private async Task<long> RunAsync(IInterleavedJoinNode<Order, Payment, int> join)
     {
-        var output = await join.ExecuteAsync(ToAsync(_items), PipelineContext.CreateDefault());
         long sum = 0;
 
-        await foreach (var item in output)
+        await foreach (var item in join.JoinInterleavedAsync(ToAsync(_items), PipelineContext.CreateDefault(), CancellationToken.None))
         {
-            sum += (int)item!;
+            sum += item;
         }
 
         return sum;
     }
 
-    private static async IAsyncEnumerable<object?> ToAsync(object[] items)
+    private static async IAsyncEnumerable<JoinInput<Order, Payment>> ToAsync(JoinInput<Order, Payment>[] items)
     {
         foreach (var item in items)
         {

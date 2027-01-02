@@ -14,7 +14,7 @@ public abstract class WindowAssigner
     /// <typeparam name="T">The type of the data item.</typeparam>
     /// <param name="item">The data item to assign to windows.</param>
     /// <param name="timestamp">The timestamp of the data item.</param>
-    /// <param name="extractor">An optional timestamp extractor for items that don't implement <see cref="ITimestamped" />.</param>
+    /// <param name="extractor">The timestamp extractor that <paramref name="timestamp" /> came from, if one is configured.</param>
     /// <returns>An enumerable of windows that the item belongs to.</returns>
     public abstract IEnumerable<IWindow> AssignWindows<T>(T item, DateTimeOffset timestamp, TimestampExtractor<T>? extractor = null);
 

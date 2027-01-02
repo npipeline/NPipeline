@@ -143,15 +143,17 @@ public class ValueAtRiskCalculator : AdvancedAggregateNode<ValidatedTrade, strin
     ///     Produces final VaR result from accumulator.
     ///     This transforms the return distribution into VaR metrics at different confidence levels.
     /// </summary>
+    /// <param name="key">The portfolio the result is for.</param>
+    /// <param name="window">The window that closed.</param>
     /// <param name="accumulator">The final VaR accumulator.</param>
     /// <returns>The VaR result with calculated risk metrics.</returns>
-    public override ValueAtRiskResult GetResult(ValueAtRiskAccumulator accumulator)
+    public override ValueAtRiskResult GetResult(string key, IWindow window, ValueAtRiskAccumulator accumulator)
     {
         if (accumulator.Count == 0)
         {
             // Return empty result for empty accumulator
             return new ValueAtRiskResult(
-                accumulator.PortfolioId,
+                key,
                 0m,
                 0m,
                 0m,
@@ -183,13 +185,13 @@ public class ValueAtRiskCalculator : AdvancedAggregateNode<ValidatedTrade, strin
         var es99Absolute = Math.Abs(es99 * accumulator.InitialValue);
 
         Console.WriteLine(
-            $"ValueAtRiskCalculator: Final VaR result for {accumulator.PortfolioId}: " +
+            $"ValueAtRiskCalculator: Final VaR result for {key}: " +
             $"VaR95={var95Absolute:C}, VaR99={var99Absolute:C}, " +
             $"ES95={es95Absolute:C}, ES99={es99Absolute:C}, " +
             $"samples={sampleSize}");
 
         return new ValueAtRiskResult(
-            accumulator.PortfolioId,
+            key,
             var95Absolute,
             var99Absolute,
             es95Absolute,

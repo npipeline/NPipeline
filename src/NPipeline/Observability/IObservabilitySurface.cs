@@ -13,34 +13,28 @@ namespace NPipeline.Observability;
 public interface IObservabilitySurface
 {
     /// <summary>
-    ///     Begins a pipeline run and returns created activity.
+    ///     Begins a pipeline run and returns the activity that spans it.
     /// </summary>
-    IPipelineActivity BeginPipeline<TDefinition>(PipelineContext context) where TDefinition : IPipelineDefinition, new();
-
-    /// <summary>
-    ///     Records successful pipeline completion (branch metrics, final log) and disposes nothing (caller disposes activity scope).
-    /// </summary>
-    Task CompletePipeline<TDefinition>(PipelineContext context, PipelineGraph graph, IPipelineActivity pipelineActivity)
-        where TDefinition : IPipelineDefinition, new();
-
-    /// <summary>
-    ///     Records a pipeline failure (logs + activity exception).
-    /// </summary>
-    Task FailPipeline<TDefinition>(PipelineContext context, Exception ex, IPipelineActivity pipelineActivity) where TDefinition : IPipelineDefinition, new();
-
-    /// <summary>
-    ///     Begins a pipeline run using a runtime definition type.
-    /// </summary>
+    /// <param name="definitionType">The pipeline definition being run.</param>
+    /// <param name="context">The run's context.</param>
     IPipelineActivity BeginPipeline(Type definitionType, PipelineContext context);
 
     /// <summary>
-    ///     Records successful pipeline completion using a runtime definition type.
+    ///     Records that a run succeeded. The caller disposes <paramref name="pipelineActivity" />.
     /// </summary>
+    /// <param name="definitionType">The pipeline definition being run.</param>
+    /// <param name="context">The run's context.</param>
+    /// <param name="graph">The graph that ran.</param>
+    /// <param name="pipelineActivity">The activity that <see cref="BeginPipeline" /> returned.</param>
     Task CompletePipeline(Type definitionType, PipelineContext context, PipelineGraph graph, IPipelineActivity pipelineActivity);
 
     /// <summary>
-    ///     Records a pipeline failure using a runtime definition type.
+    ///     Records that a run failed. The caller disposes <paramref name="pipelineActivity" />.
     /// </summary>
+    /// <param name="definitionType">The pipeline definition being run.</param>
+    /// <param name="context">The run's context.</param>
+    /// <param name="ex">What the run failed with.</param>
+    /// <param name="pipelineActivity">The activity that <see cref="BeginPipeline" /> returned.</param>
     Task FailPipeline(Type definitionType, PipelineContext context, Exception ex, IPipelineActivity pipelineActivity);
 
     /// <summary>

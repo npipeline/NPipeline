@@ -15,20 +15,8 @@ public static class JoinPipelineBuilderExtensions
     ///     different regions or events from different time periods.
     /// </summary>
     /// <remarks>
-    ///     <para>
-    ///         A self-join is a join operation where both input streams contain items of the same type. This method solves the
-    ///         "BaseJoinNode Secondary Input Type Erasure" issue by internally wrapping items from each stream with distinct
-    ///         wrapper types (LeftWrapper&lt;T&gt; and RightWrapper&lt;T&gt;), allowing the join node to distinguish between
-    ///         items from the left and right streams even though they have the same underlying type.
-    ///     </para>
-    ///     <para>
-    ///         The method automatically creates wrapper transform nodes for both streams, a join node, and connects them together.
-    ///         The join node unwraps items before applying the join logic, so your output factory receives the original unwrapped items.
-    ///     </para>
-    ///     <para>
-    ///         <b>Limitation:</b> This method is specifically designed for joining same-type items from different sources.
-    ///         If you need to join different types, use the standard <see cref="KeyedJoinNode{TKey, TLeft, TRight, TOut}" /> instead.
-    ///     </para>
+    ///     The two sources can be the same node. For inputs of different types, derive a join from
+    ///     <see cref="KeyedJoinNode{TKey, TIn1, TIn2, TOut}" />.
     /// </remarks>
     /// <typeparam name="TItem">The type of items in both input streams.</typeparam>
     /// <typeparam name="TKey">The type of the key used for joining. Must be not-null.</typeparam>
@@ -39,7 +27,6 @@ public static class JoinPipelineBuilderExtensions
     /// <param name="nodeName">The name for the join node.</param>
     /// <param name="outputFactory">
     ///     A function that creates an output item from matched left and right items.
-    ///     Receives the original unwrapped items from both streams.
     /// </param>
     /// <param name="leftKeySelector">A function to extract the join key from left stream items.</param>
     /// <param name="rightKeySelector">
@@ -96,7 +83,7 @@ public static class JoinPipelineBuilderExtensions
     /// builder.Connect(joinedOrders, sink);
     /// </code>
     /// </example>
-    public static IOutputNodeHandle<TOut> AddSelfJoin<TItem, TKey, TOut>(
+    public static JoinNodeHandle<TItem, TItem, TOut> AddSelfJoin<TItem, TKey, TOut>(
         this PipelineBuilder builder,
         IOutputNodeHandle<TItem> leftSource,
         IOutputNodeHandle<TItem> rightSource,
@@ -118,73 +105,17 @@ public static class JoinPipelineBuilderExtensions
         ArgumentNullException.ThrowIfNull(outputFactory);
         ArgumentNullException.ThrowIfNull(leftKeySelector);
 
-        // Call the internal helper with the generic types properly resolved
-        return AddSelfJoinInternal(
-            builder,
-            leftSource,
-            rightSource,
-            nodeName,
-            outputFactory,
-            leftKeySelector,
-            rightKeySelector,
-            joinType,
-            leftFallback,
-            rightFallback,
-            cardinality,
-            duplicateKeyPolicy);
-    }
+        var joinHandle = builder.AddJoin<SelfJoinNode<TKey, TItem, TOut>, TItem, TItem, TOut>(nodeName);
 
-    /// <summary>
-    ///     Internal helper method that handles the self-join logic using compile-time type resolution.
-    /// </summary>
-    private static IOutputNodeHandle<TOut> AddSelfJoinInternal<TItem, TKey, TOut>(
-        PipelineBuilder builder,
-        IOutputNodeHandle<TItem> leftSource,
-        IOutputNodeHandle<TItem> rightSource,
-        string nodeName,
-        Func<TItem, TItem, TOut> outputFactory,
-        Func<TItem, TKey> leftKeySelector,
-        Func<TItem, TKey>? rightKeySelector,
-        JoinType joinType,
-        Func<TItem, TOut>? leftFallback,
-        Func<TItem, TOut>? rightFallback,
-        JoinCardinality cardinality,
-        DuplicateKeyPolicy duplicateKeyPolicy)
-        where TKey : notnull
-    {
-        // Create and register wrapper transform instances explicitly
-        var leftWrapTransform = new SelfJoinTransform<TItem, LeftWrapper<TItem>>();
-        var leftWrapHandle = builder.AddTransform<SelfJoinTransform<TItem, LeftWrapper<TItem>>, TItem, LeftWrapper<TItem>>($"{nodeName}_leftWrap");
-        _ = builder.AddPreconfiguredNodeInstance(leftWrapHandle.Id, leftWrapTransform);
+        _ = builder.AddPreconfiguredNodeInstance(joinHandle.Id,
+            new SelfJoinNode<TKey, TItem, TOut>(outputFactory, leftKeySelector, rightKeySelector ?? leftKeySelector, leftFallback, rightFallback)
+            {
+                JoinType = joinType,
+                Cardinality = cardinality,
+                DuplicateKeyPolicy = duplicateKeyPolicy,
+            });
 
-        var rightWrapTransform = new SelfJoinTransform<TItem, RightWrapper<TItem>>();
-        var rightWrapHandle = builder.AddTransform<SelfJoinTransform<TItem, RightWrapper<TItem>>, TItem, RightWrapper<TItem>>($"{nodeName}_rightWrap");
-        _ = builder.AddPreconfiguredNodeInstance(rightWrapHandle.Id, rightWrapTransform);
-
-        // Create and configure the join node instance
-        var joinNode = new SelfJoinNode<TKey, TItem, TOut>
-        {
-            OutputFactory = outputFactory,
-            LeftKeySelector = leftKeySelector,
-            RightKeySelector = rightKeySelector ?? leftKeySelector,
-            JoinType = joinType,
-            LeftFallback = leftFallback,
-            RightFallback = rightFallback,
-            Cardinality = cardinality,
-            DuplicateKeyPolicy = duplicateKeyPolicy,
-        };
-
-        // Register join node with preconfigured instance
-        var joinHandle =
-            builder.AddJoin<SelfJoinNode<TKey, TItem, TOut>, LeftWrapper<TItem>, RightWrapper<TItem>, TOut>(nodeName);
-
-        _ = builder.AddPreconfiguredNodeInstance(joinHandle.Id, joinNode);
-
-        // Connect the pipeline
-        _ = builder.Connect(leftSource, leftWrapHandle);
-        _ = builder.Connect(rightSource, rightWrapHandle);
-        _ = builder.Connect(leftWrapHandle, joinHandle);
-        _ = builder.Connect(rightWrapHandle, joinHandle);
+        _ = builder.Connect(leftSource, joinHandle.Left).Connect(rightSource, joinHandle.Right);
 
         return joinHandle;
     }

@@ -187,7 +187,7 @@ public class ParallelMetricsTests
             var sink = builder.AddSink<InMemorySinkNode<int>, int>("Sink");
             _ = builder.Connect(source, transform).Connect(transform, sink);
             _ = builder.WithExecutionStrategy(transform, new ParallelExecutionStrategy());
-            _ = builder.SetNodeExecutionOption(transform.Id, new ParallelExecOptions(2, 4));
+            _ = builder.SetNodeOptions(transform, new ParallelExecOptions(2, 4));
         }
     }
 
@@ -200,7 +200,7 @@ public class ParallelMetricsTests
             var sink = builder.AddSink<InMemorySinkNode<int>, int>("sink");
             _ = builder.Connect(source, transform).Connect(transform, sink);
             _ = builder.WithExecutionStrategy(transform, new ParallelExecutionStrategy());
-            _ = builder.SetNodeExecutionOption(transform.Id, new ParallelExecOptions(2, 100, BoundedQueuePolicy.DropOldest));
+            _ = builder.SetNodeOptions(transform, new ParallelExecOptions(2, 100, BoundedQueuePolicy.DropOldest));
             _ = builder.WithResilience(o => o with { ItemRetry = new ItemRetryOptions { MaxRetries = 2 } });
             _ = builder.AddResiliencePolicy(transform, new RetryHandler());
 
@@ -217,7 +217,7 @@ public class ParallelMetricsTests
             var sink = builder.AddSink<InMemorySinkNode<int>, int>("sink");
             _ = builder.Connect(source, transform).Connect(transform, sink);
             _ = builder.WithExecutionStrategy(transform, new ParallelExecutionStrategy());
-            _ = builder.SetNodeExecutionOption(transform.Id, new ParallelExecOptions(2, 4));
+            _ = builder.SetNodeOptions(transform, new ParallelExecOptions(2, 4));
             _ = builder.WithResilience(o => o with { ItemRetry = new ItemRetryOptions { MaxRetries = 2 } });
             _ = builder.AddResiliencePolicy(transform, new RetryHandler());
 

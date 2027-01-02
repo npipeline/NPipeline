@@ -1,5 +1,6 @@
 using System.Text;
 using NPipeline.Graph;
+using NPipeline.Nodes;
 
 namespace NPipeline.Diagnostics.Export;
 
@@ -85,16 +86,18 @@ public static class PipelineGraphExporter
 
     private static string? BuildEdgeLabel(Edge e)
     {
-        if (e.SourceOutputName is null && e.TargetInputName is null)
-            return null;
+        var input = e.TargetInputName ?? e.JoinSide switch
+        {
+            JoinInputSide.Left => "left",
+            JoinInputSide.Right => "right",
+            _ => null,
+        };
 
-        if (e.SourceOutputName is not null && e.TargetInputName is not null)
-            return $"{e.SourceOutputName} → {e.TargetInputName}";
-
-        if (e.SourceOutputName is not null)
-            return e.SourceOutputName;
-
-        return e.TargetInputName;
+        return (e.SourceOutputName, input) switch
+        {
+            ({ } output, { } target) => $"{output} → {target}",
+            var (output, target) => output ?? target,
+        };
     }
 
     // Mermaid reads "#name;" and "#123;" inside a label as an entity, so '#' is escaped first, then the quote. A line

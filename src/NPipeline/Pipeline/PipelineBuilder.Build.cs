@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using NPipeline.Configuration;
-using NPipeline.Execution.Annotations;
 using NPipeline.Graph;
 using NPipeline.Graph.Validation;
 using NPipeline.Nodes;
@@ -182,9 +181,6 @@ public sealed partial class PipelineBuilder
     /// <returns>The assembled graph.</returns>
     internal PipelineGraph CreateGraph(bool includeChildGraphs)
     {
-        if (ConfigurationState.GlobalExecutionObserver is not null)
-            NodeState.ExecutionAnnotations[ExecutionAnnotationKeys.GlobalExecutionObserver] = ConfigurationState.GlobalExecutionObserver;
-
         // Build configuration objects from builder state
         var (errorHandlingConfig, lineageConfig, executionConfig) = BuildConfigurations();
 
@@ -264,6 +260,9 @@ public sealed partial class PipelineBuilder
             DeadLetterSinkType = ConfigurationState.DeadLetterSinkType,
             Resilience = resilience,
             NodeResilience = nodeResilience,
+            NodeResiliencePolicies = NodeState.ResiliencePolicies.Count > 0
+                ? NodeState.ResiliencePolicies.ToImmutableDictionary()
+                : null,
         };
     }
 
@@ -308,9 +307,10 @@ public sealed partial class PipelineBuilder
     private ExecutionOptionsConfiguration BuildExecutionOptionsConfiguration() =>
         new()
         {
-            NodeExecutionAnnotations = NodeState.ExecutionAnnotations.Count > 0
-                ? NodeState.ExecutionAnnotations.ToImmutableDictionary()
-                : null,
+            NodeOptions = NodeState.Options.Build(),
+            ExecutionObserver = ConfigurationState.ExecutionObserver,
+            StateManager = ConfigurationState.StateManager,
+            StatefulRegistry = ConfigurationState.StatefulRegistry,
             Visualizer = ConfigurationState.Visualizer,
         };
 

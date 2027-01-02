@@ -53,7 +53,7 @@ Extended rules add configuration and best-practice checks:
 | `SelfLoopRule` | No edges from a node to itself |
 | `DuplicateEdgeRule` | No duplicate edges between same node pair |
 | `TypeCompatibilityRule` | Output type is assignable to downstream input type |
-| `ParallelConfigurationRule` | Parallel nodes have bounded queues and reasonable DOP |
+| `NodeOptionsRule` | The problems that each node's options find with themselves. For example, `ParallelOptions` warns about unbounded queues and very high parallelism |
 
 Disable extended rules if needed:
 

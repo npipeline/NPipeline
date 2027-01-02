@@ -60,21 +60,27 @@ public interface ILineage
     IAsyncEnumerable<object> UnwrapLineageStream(IAsyncEnumerable<object?> source, CancellationToken ct = default);
 
     /// <summary>
-    ///     Prepares an input stream for node execution while preserving lineage context.
-    /// </summary>
-    (IDataStream unwrappedInput, IAsyncEnumerable<object?> inputLineageContext) PrepareInputWithLineageContext(
-        IDataStream source,
-        CancellationToken ct = default);
-
-    /// <summary>
     ///     Wraps the output of a join or aggregate node with lineage information.
     /// </summary>
     IDataStream WrapNodeOutput(IDataStream output, string currentNodeId, Guid pipelineId, string? pipelineName, LineageOptions? options,
         LineageOutcomeReason outcome, CancellationToken ct = default);
 
     /// <summary>
-    ///     Wraps node output using upstream lineage context.
+    ///     Wraps the output of a join or aggregate in packets that continue the lineage of its inputs.
     /// </summary>
+    /// <param name="output">The node's output.</param>
+    /// <param name="inputLineageContext">
+    ///     The <see cref="ILineageEnvelope" /> of each item the node read, in the order it arrived, or the item itself when it
+    ///     had none. It ends when the node's input does.
+    /// </param>
+    /// <param name="currentNodeId">The node's ID.</param>
+    /// <param name="pipelineId">The pipeline's ID.</param>
+    /// <param name="pipelineName">The pipeline's name.</param>
+    /// <param name="options">The lineage options, or null for the defaults.</param>
+    /// <param name="outcome">The outcome to record: joined or aggregated.</param>
+    /// <param name="lineageMapperType">The mapper declared on the node, if any.</param>
+    /// <param name="ct">A token that stops the stream.</param>
+    /// <returns>The output as lineage packets.</returns>
     IDataStream WrapNodeOutputFromInputLineage(
         IDataStream output,
         IAsyncEnumerable<object?> inputLineageContext,

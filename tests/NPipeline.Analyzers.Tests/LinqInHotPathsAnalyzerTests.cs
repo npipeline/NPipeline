@@ -167,17 +167,17 @@ public sealed class LinqInHotPathsAnalyzerTests
                    using System.Linq;
                    using NPipeline.Nodes;
 
-                   public class TestAggregateNode : IAggregateNode<int>
+                   public class TestAggregateNode : IAggregateNode<int, int>
                    {
-                       public async Task<IDataStream<int>> ExecuteAsync(
-                           IDataStream<int> input, 
-                           PipelineContext context, 
+                       public async IAsyncEnumerable<int> AggregateAsync(
+                           IAsyncEnumerable<int> input,
+                           PipelineContext context,
                            CancellationToken cancellationToken)
                        {
                            var items = new List<int>();
                            // NP9102: LINQ in aggregate node
                            var filtered = items.Where(x => x > 0).OrderBy(x => x).ToList();
-                           return new InMemoryDataStream<int>(filtered);
+                           yield return filtered.Count;
                        }
                    }
                    """;

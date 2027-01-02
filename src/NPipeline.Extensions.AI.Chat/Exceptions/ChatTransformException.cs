@@ -9,12 +9,8 @@ public sealed class ChatTransformException : AIInvocationException
     public ChatTransformException(string message, Exception innerException)
         : base(message, innerException)
     {
-        ErrorCode = "CHAT_TRANSFORM_ERROR";
         Provider = "chat";
     }
-
-    /// <summary>The error code for this exception type.</summary>
-    public string ErrorCode { get; }
 
     /// <summary>The item being processed when the failure occurred.</summary>
     public object? OriginalItem { get; init; }

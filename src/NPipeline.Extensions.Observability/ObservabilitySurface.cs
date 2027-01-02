@@ -41,87 +41,6 @@ public sealed class ObservabilitySurface : IObservabilitySurface
     }
 
     /// <summary>
-    ///     Begins a pipeline run and returns the created activity.
-    /// </summary>
-    /// <typeparam name="TDefinition">The type of pipeline definition.</typeparam>
-    /// <param name="context">The pipeline context.</param>
-    /// <returns>The created pipeline activity.</returns>
-    public IPipelineActivity BeginPipeline<TDefinition>(PipelineContext context) where TDefinition : IPipelineDefinition, new()
-    {
-        var logger = context.Observability.LoggerFactory.CreateLogger(nameof(ObservabilitySurface));
-        var activity = context.Observability.Tracer.StartActivity($"Pipeline.Run: {typeof(TDefinition).Name}");
-        ObservabilitySurfaceLogMessages.PipelineStarting(logger, typeof(TDefinition).Name);
-        WarnIfCollectorMissing(context, logger, typeof(TDefinition).Name);
-        return activity;
-    }
-
-    /// <summary>
-    ///     Records successful pipeline completion (branch metrics, final log) and disposes nothing (caller disposes activity scope).
-    /// </summary>
-    /// <typeparam name="TDefinition">The type of pipeline definition.</typeparam>
-    /// <param name="context">The pipeline context.</param>
-    /// <param name="graph">The pipeline graph.</param>
-    /// <param name="pipelineActivity">The pipeline activity.</param>
-    public async Task CompletePipeline<TDefinition>(PipelineContext context, PipelineGraph graph, IPipelineActivity pipelineActivity)
-        where TDefinition : IPipelineDefinition, new()
-    {
-        // Emit branch metrics as tracing tags
-        foreach (var kv in context.NodeEnvironment.NodeExecutionScopeRegistry.EnumerateRuntimeAnnotationsWithPrefix(ExecutionAnnotationKeys
-                     .BranchMetricsPrefix))
-        {
-            if (kv.Value is BranchMetrics fm)
-            {
-                pipelineActivity.SetTag($"{kv.Key}.subscribers", fm.SubscriberCount);
-                pipelineActivity.SetTag($"{kv.Key}.capacity", fm.PerSubscriberCapacity ?? -1);
-                pipelineActivity.SetTag($"{kv.Key}.maxAggregateBacklog", fm.MaxAggregateBacklog);
-                pipelineActivity.SetTag($"{kv.Key}.completed", fm.SubscribersCompleted);
-                pipelineActivity.SetTag($"{kv.Key}.faulted", fm.Faulted);
-            }
-        }
-
-        // Flush any remaining node scopes so dataflow completion timing is finalized before metrics are emitted.
-        context.NodeEnvironment.NodeExecutionScopeRegistry.DisposeAllNodeScopes();
-
-        var logger = context.Observability.LoggerFactory.CreateLogger(nameof(ObservabilitySurface));
-        ObservabilitySurfaceLogMessages.PipelineFinished(logger, typeof(TDefinition).Name);
-
-        try
-        {
-            await EmitMetricsAsync<TDefinition>(context, true, null).ConfigureAwait(false);
-        }
-        catch (Exception emitEx)
-        {
-            ObservabilitySurfaceLogMessages.MetricsEmissionFailed(logger, emitEx, typeof(TDefinition).Name);
-        }
-    }
-
-    /// <summary>
-    ///     Records a pipeline failure (logs + activity exception).
-    /// </summary>
-    /// <typeparam name="TDefinition">The type of pipeline definition.</typeparam>
-    /// <param name="context">The pipeline context.</param>
-    /// <param name="ex">The exception that caused failure.</param>
-    /// <param name="pipelineActivity">The pipeline activity.</param>
-    public async Task FailPipeline<TDefinition>(PipelineContext context, Exception ex, IPipelineActivity pipelineActivity)
-        where TDefinition : IPipelineDefinition, new()
-    {
-        context.NodeEnvironment.NodeExecutionScopeRegistry.DisposeAllNodeScopes();
-
-        var logger = context.Observability.LoggerFactory.CreateLogger(nameof(ObservabilitySurface));
-        ObservabilitySurfaceLogMessages.PipelineFailed(logger, ex, typeof(TDefinition).Name);
-        pipelineActivity.RecordException(ex);
-
-        try
-        {
-            await EmitMetricsAsync<TDefinition>(context, false, ex).ConfigureAwait(false);
-        }
-        catch (Exception emitEx)
-        {
-            ObservabilitySurfaceLogMessages.MetricsEmissionFailedAfterPipelineFailure(logger, emitEx, typeof(TDefinition).Name);
-        }
-    }
-
-    /// <summary>
     ///     Starts node execution, returning a scope with timing and activity.
     /// </summary>
     /// <param name="context">The pipeline context.</param>
@@ -151,12 +70,7 @@ public sealed class ObservabilitySurface : IObservabilitySurface
 
         // The node's own options (WithObservability) win; otherwise the surface's default, when AutoObserveAllNodes is on.
         IAutoObservabilityScope? autoObservabilityScope = null;
-        var optionsKey = ObservabilityConfigurationExtensions.ObservabilityOptionsKey + ":" + nodeDef.Id;
-
-        var nodeOptions = graph.ExecutionOptions.NodeExecutionAnnotations?.TryGetValue(optionsKey, out var optionsValue) == true &&
-                          optionsValue is ObservabilityOptions obsOptions
-            ? obsOptions
-            : _defaultNodeOptions;
+        var nodeOptions = graph.ExecutionOptions.NodeOptions.Get<ObservabilityOptions>(nodeDef.Id) ?? _defaultNodeOptions;
 
         if (collector != null && nodeOptions != null)
         {
@@ -356,44 +270,6 @@ public sealed class ObservabilitySurface : IObservabilitySurface
                 context.RunIdentity.PipelineName,
                 timingBreakdown,
                 metricsAlreadyCaptured));
-    }
-
-    /// <summary>
-    ///     Emits metrics to registered sinks if observability is enabled.
-    /// </summary>
-    /// <typeparam name="TDefinition">The type of pipeline definition.</typeparam>
-    /// <param name="context">The pipeline context.</param>
-    /// <param name="success">Whether pipeline execution was successful.</param>
-    /// <param name="exception">Any exception that occurred during pipeline execution.</param>
-    /// <returns>A task representing the asynchronous operation.</returns>
-    private async Task EmitMetricsAsync<TDefinition>(PipelineContext context, bool success, Exception? exception) where TDefinition : IPipelineDefinition, new()
-    {
-        var collector = context.Observability.ObservabilityFactory.ResolveObservabilityCollector();
-
-        if (collector is null)
-            return;
-
-        var startTime = context.RunIdentity.PipelineStartTimeUtc;
-
-        var pipelineRunId = context.RunIdentity.RunId == Guid.Empty
-            ? Guid.NewGuid()
-            : context.RunIdentity.RunId;
-
-        var endTime = DateTime.UtcNow;
-
-        var pipelineName = string.IsNullOrWhiteSpace(context.RunIdentity.PipelineName)
-            ? PipelineAttributeHelper.GetPipelineName(typeof(TDefinition))
-            : context.RunIdentity.PipelineName!;
-
-        try
-        {
-            await collector.EmitMetricsAsync(pipelineName, context.RunIdentity.PipelineId, pipelineRunId, startTime, endTime, success, exception,
-                context.CancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            ReleaseIfSubPipeline(collector, context);
-        }
     }
 
     private async Task EmitMetricsAsync(Type definitionType, PipelineContext context, bool success, Exception? exception)

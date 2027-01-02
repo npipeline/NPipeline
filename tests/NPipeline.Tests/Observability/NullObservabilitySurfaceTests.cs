@@ -13,7 +13,7 @@ public sealed class NullObservabilitySurfaceTests
     {
         var surface = NullObservabilitySurface.Instance;
         var ctx = PipelineContext.CreateDefault();
-        var act = surface.BeginPipeline<TestDefinition>(ctx);
+        var act = surface.BeginPipeline(typeof(TestDefinition), ctx);
         Assert.NotNull(act);
     }
 
@@ -22,7 +22,7 @@ public sealed class NullObservabilitySurfaceTests
     {
         var surface = NullObservabilitySurface.Instance;
         var ctx = PipelineContext.CreateDefault();
-        var act = surface.BeginPipeline<TestDefinition>(ctx);
+        var act = surface.BeginPipeline(typeof(TestDefinition), ctx);
 
         var graph = PipelineGraphBuilder.Create()
             .WithNodes(ImmutableList<NodeDefinition>.Empty)
@@ -30,7 +30,7 @@ public sealed class NullObservabilitySurfaceTests
             .WithPreconfiguredNodeInstances(ImmutableDictionary<string, INode>.Empty)
             .Build();
 
-        await surface.CompletePipeline<TestDefinition>(ctx, graph, act);
+        await surface.CompletePipeline(typeof(TestDefinition), ctx, graph, act);
     }
 
     [Fact]
@@ -38,8 +38,8 @@ public sealed class NullObservabilitySurfaceTests
     {
         var surface = NullObservabilitySurface.Instance;
         var ctx = PipelineContext.CreateDefault();
-        var act = surface.BeginPipeline<TestDefinition>(ctx);
-        await surface.FailPipeline<TestDefinition>(ctx, new InvalidOperationException("boom"), act);
+        var act = surface.BeginPipeline(typeof(TestDefinition), ctx);
+        await surface.FailPipeline(typeof(TestDefinition), ctx, new InvalidOperationException("boom"), act);
     }
 
     [Fact]

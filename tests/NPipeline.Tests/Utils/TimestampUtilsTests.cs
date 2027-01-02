@@ -46,23 +46,22 @@ public sealed class TimestampUtilsTests
     }
 
     [Fact]
-    public void ExtractTimestamp_WithITimestampedItem_IgnoresExtractor()
+    public void ExtractTimestamp_WithITimestampedItem_PrefersTheExtractor()
     {
-        // Arrange
-        var timestamp = DateTimeOffset.UtcNow;
-        var item = new TimestampedItem(timestamp);
-        var extractorCalled = false;
+        var item = new TimestampedItem(DateTimeOffset.UnixEpoch);
+        var extracted = DateTimeOffset.UnixEpoch.AddDays(1);
 
-        // Act
-        var result = TimestampUtils.ExtractTimestamp(item, i =>
-        {
-            extractorCalled = true;
-            return DateTimeOffset.UtcNow;
-        });
+        TimestampUtils.ExtractTimestamp(item, _ => extracted).Should().Be(extracted);
+    }
 
-        // Assert
-        result.Should().Be(timestamp);
-        extractorCalled.Should().BeFalse();
+    [Fact]
+    public void ResolveEventTime_PrefersTheExtractor_ThenTheItem()
+    {
+        var item = new TimestampedItem(DateTimeOffset.UnixEpoch);
+        var extracted = DateTimeOffset.UnixEpoch.AddDays(1);
+
+        TimestampUtils.ResolveEventTime(item, _ => extracted).Should().Be(extracted);
+        TimestampUtils.ResolveEventTime(item, null).Should().Be(DateTimeOffset.UnixEpoch);
     }
 
     #endregion
@@ -178,7 +177,7 @@ public sealed class TimestampUtilsTests
     }
 
     [Fact]
-    public void TryExtractTimestamp_WithExtractor_IgnoresITimestamped()
+    public void TryExtractTimestamp_WithITimestampedItem_PrefersTheExtractor()
     {
         // Arrange
         var originalTimestamp = DateTimeOffset.UtcNow;
@@ -193,7 +192,7 @@ public sealed class TimestampUtilsTests
 
         // Assert
         result.Should().BeTrue();
-        extractedTimestamp.Should().Be(originalTimestamp); // ITimestamped takes priority
+        extractedTimestamp.Should().Be(extractorTimestamp);
     }
 
     #endregion

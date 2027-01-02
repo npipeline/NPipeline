@@ -6,7 +6,6 @@ using NPipeline.DataFlow;
 using NPipeline.DataFlow.Routing;
 using NPipeline.ErrorHandling;
 using NPipeline.Execution;
-using NPipeline.Execution.Annotations;
 using NPipeline.Execution.Services;
 using NPipeline.Graph;
 using NPipeline.Lineage;
@@ -336,12 +335,9 @@ public sealed class RuntimePipelineBinderTests
             .WithEdges(ImmutableArray<Edge>.Empty)
             .WithPreconfiguredNodeInstances(ImmutableDictionary<string, INode>.Empty)
             .WithItemLevelLineageEnabled(true)
-            .WithNodeExecutionAnnotations(new Dictionary<string, object>
-            {
-                [ExecutionAnnotationKeys.RouteOptionsForNode(nodeId)] = new RouteOptions<int>()
+            .WithNodeOptions(NodeOptionsCollection.Empty.With(nodeId, new RouteOptions<int>()
                     .When("even", value => value % 2 == 0)
-                    .Otherwise("odd"),
-            })
+                    .Otherwise("odd")))
             .Build();
 
         var context = new PipelineContext();
@@ -350,19 +346,14 @@ public sealed class RuntimePipelineBinderTests
         var result = await _binder.BindAsync(graph, context);
 
         // Assert
-        var routeKey = ExecutionAnnotationKeys.RouteOptionsForNode(nodeId);
-        var contractKey = ExecutionAnnotationKeys.RuntimeStreamContractForNode(nodeId);
-        var annotations = result.Graph.ExecutionOptions.NodeExecutionAnnotations!;
+        var options = result.Graph.ExecutionOptions;
 
-        _ = annotations[routeKey].Should().BeOfType<RouteOptions<LineagePacket<int>>>();
-
-        var normalized = (RouteOptions<LineagePacket<int>>)annotations[routeKey];
+        var normalized = options.NodeOptions.GetOwn<IRouteOptions>(nodeId).Should().BeOfType<RouteOptions<LineagePacket<int>>>().Subject;
         _ = normalized.Rules.Should().HaveCount(1);
         _ = normalized.Rules[0].Predicate(new LineagePacket<int>(2, Guid.NewGuid(), ImmutableArray<string>.Empty)).Should().BeTrue();
         _ = normalized.Rules[0].Predicate(new LineagePacket<int>(3, Guid.NewGuid(), ImmutableArray<string>.Empty)).Should().BeFalse();
 
-        _ = annotations[contractKey].Should().BeOfType<RuntimeNodeStreamContract>();
-        var contract = (RuntimeNodeStreamContract)annotations[contractKey];
+        var contract = options.StreamContracts![nodeId];
         _ = contract.ItemLevelLineageEnabled.Should().BeTrue();
         _ = contract.EffectiveInputItemType.Should().Be<LineagePacket<int>>();
         _ = contract.EffectiveOutputItemType.Should().Be<LineagePacket<int>>();
@@ -384,10 +375,7 @@ public sealed class RuntimePipelineBinderTests
             .WithNodes([routeNode])
             .WithEdges(ImmutableArray<Edge>.Empty)
             .WithPreconfiguredNodeInstances(ImmutableDictionary<string, INode>.Empty)
-            .WithNodeExecutionAnnotations(new Dictionary<string, object>
-            {
-                [ExecutionAnnotationKeys.RouteOptionsForNode(nodeId)] = new RouteOptions<int>(),
-            })
+            .WithNodeOptions(NodeOptionsCollection.Empty.With(nodeId, new RouteOptions<int>()))
             .Build();
 
         Func<Task> act = () => _binder.BindAsync(graph, new PipelineContext());
@@ -423,11 +411,9 @@ public sealed class RuntimePipelineBinderTests
         var result = await _binder.BindAsync(graph, new PipelineContext());
 
         // Assert
-        var contractKey = ExecutionAnnotationKeys.RuntimeStreamContractForNode(nodeId);
-        var annotations = result.Graph.ExecutionOptions.NodeExecutionAnnotations!;
+        var options = result.Graph.ExecutionOptions;
 
-        _ = annotations[contractKey].Should().BeOfType<RuntimeNodeStreamContract>();
-        var contract = (RuntimeNodeStreamContract)annotations[contractKey];
+        var contract = options.StreamContracts![nodeId];
         _ = contract.EffectiveInputItemType.Should().Be<object>();
         _ = contract.EffectiveOutputItemType.Should().Be<int>();
         _ = contract.ItemLevelLineageEnabled.Should().BeFalse();
@@ -688,12 +674,9 @@ public sealed class RuntimePipelineBinderTests
             .WithEdges(ImmutableArray<Edge>.Empty)
             .WithPreconfiguredNodeInstances(ImmutableDictionary<string, INode>.Empty)
             .WithItemLevelLineageEnabled(true)
-            .WithNodeExecutionAnnotations(new Dictionary<string, object>
-            {
-                [ExecutionAnnotationKeys.RouteOptionsForNode(nodeId)] = new RouteOptions<int>()
+            .WithNodeOptions(NodeOptionsCollection.Empty.With(nodeId, new RouteOptions<int>()
                     .When("even", value => value % 2 == 0)
-                    .Otherwise("odd"),
-            })
+                    .Otherwise("odd")))
             .Build();
 
         var context = new PipelineContext();
@@ -701,8 +684,7 @@ public sealed class RuntimePipelineBinderTests
         var first = await _binder.BindAsync(graph, context);
         var second = await _binder.BindAsync(graph, context);
 
-        _ = second.Graph.ExecutionOptions.NodeExecutionAnnotations
-            .Should().BeSameAs(first.Graph.ExecutionOptions.NodeExecutionAnnotations);
+        _ = second.Graph.ExecutionOptions.Should().BeSameAs(first.Graph.ExecutionOptions);
     }
 
     [Fact]
@@ -726,8 +708,7 @@ public sealed class RuntimePipelineBinderTests
         _ = await _binder.BindAsync(graph, context);
         var result = await _binder.BindAsync(copy, context);
 
-        var contract = (RuntimeNodeStreamContract)result.Graph.ExecutionOptions.NodeExecutionAnnotations![
-            ExecutionAnnotationKeys.RuntimeStreamContractForNode("node")];
+        var contract = result.Graph.ExecutionOptions.StreamContracts!["node"];
 
         _ = contract.EffectiveOutputItemType.Should().Be<string>();
     }

@@ -82,7 +82,7 @@ Key types:
 
 `PipelineRunner` is the main entry point. It delegates to `PipelineExecutionOrchestrator`, which coordinates the full execution lifecycle:
 
-1. **Binding** - `IRuntimePipelineBinder` normalizes the graph before execution: applies option overrides and writes a `RuntimeNodeStreamContract` for every node into the execution annotation bag
+1. **Binding** - `IRuntimePipelineBinder` normalizes the graph before execution: applies option overrides and writes a `RuntimeNodeStreamContract` for every node into `ExecutionOptions.StreamContracts`
 2. **Setup** - instantiate nodes via `INodeFactory`, resolve execution plans
 3. **Topology** - `ITopologyService` computes topological order from the graph
 4. **Node execution** - `INodeExecutor` executes each node in order, using `IExecutionStrategy` for transforms; before passing input streams to a non-join node, it validates stream item types against the node's `RuntimeNodeStreamContract`
@@ -93,9 +93,9 @@ Key types:
 
 - `PipelineRunner` / `PipelineRunnerBuilder` - public entry points
 - `PipelineExecutionOrchestrator` - internal orchestration
-- `IRuntimePipelineBinder` / `RuntimePipelineBinder` - bind-time graph normalization and contract annotation
+- `IRuntimePipelineBinder` / `RuntimePipelineBinder` - bind-time graph normalization and stream contracts
 - `RuntimeNodeStreamContract` - per-node record of effective input/output item types and lineage state
-- `ExecutionAnnotationKeys` - registry of annotation bag keys used across the execution layer
+- `INodeOptions` / `NodeOptionsCollection` - options set for a node or for the whole pipeline, looked up by type
 - `IExecutionStrategy` - controls how a transform processes its input stream
 - `NodeExecutionPlan` - pre-built execution plan for optimized dispatch
 
@@ -118,7 +118,7 @@ All nodes implement `INode` (marker interface extending `IAsyncDisposable`). The
 - `ITransformNode<TIn, TOut>` - `TransformAsync(item, context, ct)` → `Task<TOut>`
 - `ISinkNode<TIn>` - `ConsumeAsync(input, context, ct)` → `Task`
 
-Additional interfaces: `IStreamTransformNode<TIn, TOut>`, `IAggregateNode`, `IJoinNode`, `IBranchNode`, `ILookupNode`, `IBatchNode`, `ICompositeNode`.
+Additional interfaces: `IStreamTransformNode<TIn, TOut>`, `IAggregateNode<TIn, TResult>`, `IJoinNode<TIn1, TIn2, TOut>`, `IBranchNode`, `ILookupNode`, `IBatchNode`, `ICompositeNode`.
 
 ### Resilience (`NPipeline.Reliability`, `NPipeline.ErrorHandling`)
 

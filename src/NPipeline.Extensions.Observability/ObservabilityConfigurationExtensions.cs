@@ -38,11 +38,6 @@ namespace NPipeline.Observability;
 public static class ObservabilityConfigurationExtensions
 {
     /// <summary>
-    ///     The key used to store observability options in node execution annotations.
-    /// </summary>
-    public const string ObservabilityOptionsKey = "NPipeline.Observability.Options";
-
-    /// <summary>
     ///     Configures observability metrics collection for a source node.
     /// </summary>
     /// <typeparam name="TOut">The output type of the source node.</typeparam>
@@ -61,7 +56,7 @@ public static class ObservabilityConfigurationExtensions
         ArgumentNullException.ThrowIfNull(builder);
 
         var effectiveOptions = options ?? ObservabilityOptions.Default;
-        _ = builder.SetNodeExecutionOption($"{ObservabilityOptionsKey}:{handle.Id}", effectiveOptions);
+        _ = builder.SetNodeOptions(handle, effectiveOptions);
         return handle;
     }
 
@@ -85,7 +80,7 @@ public static class ObservabilityConfigurationExtensions
         ArgumentNullException.ThrowIfNull(builder);
 
         var effectiveOptions = options ?? ObservabilityOptions.Default;
-        _ = builder.SetNodeExecutionOption($"{ObservabilityOptionsKey}:{handle.Id}", effectiveOptions);
+        _ = builder.SetNodeOptions(handle, effectiveOptions);
         return handle;
     }
 
@@ -108,7 +103,7 @@ public static class ObservabilityConfigurationExtensions
         ArgumentNullException.ThrowIfNull(builder);
 
         var effectiveOptions = options ?? ObservabilityOptions.Default;
-        _ = builder.SetNodeExecutionOption($"{ObservabilityOptionsKey}:{handle.Id}", effectiveOptions);
+        _ = builder.SetNodeOptions(handle, effectiveOptions);
         return handle;
     }
 
@@ -132,7 +127,7 @@ public static class ObservabilityConfigurationExtensions
         ArgumentNullException.ThrowIfNull(builder);
 
         var effectiveOptions = options ?? ObservabilityOptions.Default;
-        _ = builder.SetNodeExecutionOption($"{ObservabilityOptionsKey}:{handle.Id}", effectiveOptions);
+        _ = builder.SetNodeOptions(handle, effectiveOptions);
         return handle;
     }
 
@@ -157,31 +152,7 @@ public static class ObservabilityConfigurationExtensions
         ArgumentNullException.ThrowIfNull(builder);
 
         var effectiveOptions = options ?? ObservabilityOptions.Default;
-        _ = builder.SetNodeExecutionOption($"{ObservabilityOptionsKey}:{handle.Id}", effectiveOptions);
+        _ = builder.SetNodeOptions(handle, effectiveOptions);
         return handle;
-    }
-
-    /// <summary>
-    ///     Tries to get the observability options for a node from the execution annotations.
-    /// </summary>
-    /// <param name="executionAnnotations">The execution annotations dictionary.</param>
-    /// <param name="nodeId">The node ID to look up.</param>
-    /// <param name="options">The observability options if found.</param>
-    /// <returns>True if observability options were found; otherwise, false.</returns>
-    public static bool TryGetObservabilityOptions(
-        this IReadOnlyDictionary<string, object> executionAnnotations,
-        string nodeId,
-        out ObservabilityOptions? options)
-    {
-        var key = $"{ObservabilityOptionsKey}:{nodeId}";
-
-        if (executionAnnotations.TryGetValue(key, out var value) && value is ObservabilityOptions obs)
-        {
-            options = obs;
-            return true;
-        }
-
-        options = null;
-        return false;
     }
 }

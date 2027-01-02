@@ -1,3 +1,5 @@
+using NPipeline.Configuration;
+
 namespace NPipeline.DataFlow.Routing;
 
 /// <summary>
@@ -79,7 +81,7 @@ public sealed class RouteRule<T>
 /// <remarks>
 ///     For tools that inspect a pipeline graph, such as visualizers. <see cref="RouteOptions{T}" /> implements it.
 /// </remarks>
-public interface IRouteOptions
+public interface IRouteOptions : INodeOptions
 {
     /// <summary>
     ///     Gets the match mode used to resolve route rules.

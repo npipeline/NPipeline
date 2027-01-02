@@ -304,28 +304,6 @@ public sealed class ResourceDisposalTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ResourceDisposal_CreateAndRegister_TransfersOwnershipToContext()
-    {
-        // Arrange
-        var context = PipelineContext.CreateDefault();
-        var testDisposable = new TestAsyncDisposable();
-        _trackedDisposables.Add(testDisposable);
-
-        // Act
-        var result = context.CreateAndRegister(testDisposable);
-
-        // Assert
-        result.Should().BeSameAs(testDisposable);
-        testDisposable.WasDisposed.Should().BeFalse("Should not be disposed yet");
-
-        // Act - Dispose context
-        await context.DisposeAsync();
-
-        // Assert
-        testDisposable.WasDisposed.Should().BeTrue("Should be disposed when context is disposed");
-    }
-
-    [Fact]
     public async Task ResourceDisposal_SyncDisposable_WrappedAndTransferredToContext()
     {
         // Arrange

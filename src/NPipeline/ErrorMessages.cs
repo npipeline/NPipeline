@@ -1,5 +1,7 @@
 #pragma warning disable IDE0022 // Use expression body for methods
 
+using NPipeline.Execution.Services;
+
 namespace NPipeline;
 
 /// <summary>
@@ -240,9 +242,14 @@ internal static class ErrorMessages
         $"Ensure the node type has a public parameterless constructor or is registered with DI. " +
         $"See: {DocsBaseUrl}#{ErrorCodes.NodeActivationFailed}";
 
-    public static string JoinNodeRequiresTwoKeySelectorAttributes() =>
-        $"[{ErrorCodes.JoinNodeRequiresTwoKeySelectorAttributes}] Join node requires exactly two KeySelectorAttribute declarations, one for each input type. " +
-        $"Ensure your join node class has decorators for both input types. " +
+    public static string JoinNodeRequiresTwoKeySelectorAttributes(Type joinNodeType, Type leftType, Type rightType) =>
+        $"[{ErrorCodes.JoinNodeRequiresTwoKeySelectorAttributes}] Join {TypeNameFormatter.GetDisplayName(joinNodeType)} does not declare a key for both of its inputs. " +
+        $"Add [KeySelector(typeof({TypeNameFormatter.GetDisplayName(leftType)}), ...)] and [KeySelector(typeof({TypeNameFormatter.GetDisplayName(rightType)}), ...)] to the class, naming the key properties of each. " +
+        $"See: {DocsBaseUrl}#{ErrorCodes.JoinNodeRequiresTwoKeySelectorAttributes}";
+
+    public static string JoinKeySelectorsAmbiguous(Type joinNodeType, Type inputType) =>
+        $"[{ErrorCodes.JoinNodeRequiresTwoKeySelectorAttributes}] Join {TypeNameFormatter.GetDisplayName(joinNodeType)} declares several keys for {TypeNameFormatter.GetDisplayName(inputType)}, which is the type of both inputs. " +
+        $"Say which input each one is for with [KeySelector(JoinInputSide.Left, ...)] and [KeySelector(JoinInputSide.Right, ...)]. " +
         $"See: {DocsBaseUrl}#{ErrorCodes.JoinNodeRequiresTwoKeySelectorAttributes}";
 
     public static string UnbatchingNodeNotSupported() =>
@@ -368,6 +375,19 @@ internal static class ErrorMessages
         $"A context holds the state of one run, so it cannot be used for another, even after the first has ended. " +
         $"Create a new PipelineContext for each run. " +
         $"See: {DocsBaseUrl}#{ErrorCodes.ContextAlreadyUsed}";
+
+    public static string JoinInputSideUnknown(string sourceName, Type? sourceType, string joinName, Type? leftType, Type? rightType) =>
+        $"[{ErrorCodes.JoinInputSideUnknown}] The edge from '{sourceName}' to join '{joinName}' does not say which input it feeds: " +
+        $"{TypeNameFormatter.GetDisplayName(sourceType)} fits both the left input ({TypeNameFormatter.GetDisplayName(leftType)}) " +
+        $"and the right input ({TypeNameFormatter.GetDisplayName(rightType)}). " +
+        $"Connect it with builder.Connect(source, join.Left) or builder.Connect(source, join.Right), or set Edge.JoinSide. " +
+        $"See: {DocsBaseUrl}#{ErrorCodes.JoinInputSideUnknown}";
+
+    public static string NodeDoesNotImplementInterface(string nodeId, Type nodeType, Type requiredInterface) =>
+        $"[{ErrorCodes.NodeInterfaceMissing}] Node '{nodeId}' runs an instance of {TypeNameFormatter.GetDisplayName(nodeType)}, " +
+        $"which does not implement {TypeNameFormatter.GetDisplayName(requiredInterface)}. " +
+        $"Implement that interface, or correct the types the node was added with. " +
+        $"See: {DocsBaseUrl}#{ErrorCodes.NodeInterfaceMissing}";
 
     #endregion
 

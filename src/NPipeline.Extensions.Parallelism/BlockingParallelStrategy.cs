@@ -69,10 +69,7 @@ public class BlockingParallelStrategy : ParallelExecutionStrategyBase
         var observabilityScope = BeginNodeObservabilityScope(context, nodeId);
 
         // Resolve per-node parallel options if provided
-        ParallelOptions? parallelOptions = null;
-
-        if (context.NodeEnvironment.NodeExecutionScopeRegistry.TryGetNodeExecutionAnnotation(nodeId, out var opt) && opt is ParallelOptions po)
-            parallelOptions = po;
+        var parallelOptions = context.NodeEnvironment.NodeOptions.Get<ParallelOptions>(nodeId);
 
         // Input-wait timing is opt-in for parallel execution: the wait measured here is dominated by
         // channel backpressure rather than upstream latency, and the per-item timestamps cost throughput.

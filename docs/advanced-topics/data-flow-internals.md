@@ -116,7 +116,9 @@ When a node has multiple upstream connections:
 1. `NodeDefinition.MergeStrategy` controls how inputs are combined.
 2. For non-join nodes, all inbound streams must share a single runtime item type (enforced by `PipeMergeService` via `GetDataType()`). A mismatch is a hard error with type diagnostics.
 3. The merge strategy delegate is cached by `(RuntimeItemType, MergeType)` - so when lineage is enabled and the runtime item type is `LineagePacket<T>`, the cached delegate operates directly on `LineagePacket<T>` streams without any reflective adaptation.
-4. Join nodes are exempt from homogeneous-type enforcement because they intentionally receive heterogeneous inputs (both sides of the join).
+4. Join nodes aren't merged this way. Each inbound edge feeds the join's left or right input, which `Edge.JoinSide` records, or which the source's output type decides when it fits only one input. Several edges into the same input are merged first. The join then receives two typed streams, so its items are never boxed.
+
+The default interleave merge and NPipeline's own joins read their inputs concurrently through a shared bounded buffer. The reader takes everything that is waiting in one step, so it synchronizes once per batch and not once per item, and an item never waits for a batch to fill. The buffer holds at most the node's merge capacity (`WithMergeCapacity`).
 
 ## Stream Lifecycle and Disposal
 

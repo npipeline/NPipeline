@@ -331,72 +331,61 @@ public sealed class LineageContinuityIntegrationTests
                 : ResilienceDecision.Fail);
     }
 
-    private sealed class SumAggregateNode : IAggregateNode
+    private sealed class SumAggregateNode : IAggregateNode<int, int>
     {
-        public async ValueTask<object?> ExecuteAsync(IAsyncEnumerable<object?> inputStream, CancellationToken cancellationToken = default)
+        public async IAsyncEnumerable<int> AggregateAsync(IAsyncEnumerable<int> input, PipelineContext context,
+            [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var sum = 0;
 
-            await foreach (var item in inputStream.WithCancellation(cancellationToken))
-            {
-                if (item is int value)
-                    sum += value;
-            }
+            await foreach (var item in input.WithCancellation(cancellationToken))
+                sum += item;
 
-            return sum;
+            yield return sum;
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class PassThroughAggregateNode : IAggregateNode
+    private sealed class PassThroughAggregateNode : IAggregateNode<int, int>
     {
-        public ValueTask<object?> ExecuteAsync(IAsyncEnumerable<object?> inputStream, CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult<object?>(inputStream);
+        public IAsyncEnumerable<int> AggregateAsync(IAsyncEnumerable<int> input, PipelineContext context, CancellationToken cancellationToken) => input;
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class EmitConstantOnEmptyAggregateNode : IAggregateNode
+    private sealed class EmitConstantOnEmptyAggregateNode : IAggregateNode<int, int>
     {
-        public async ValueTask<object?> ExecuteAsync(IAsyncEnumerable<object?> inputStream, CancellationToken cancellationToken = default)
+        public async IAsyncEnumerable<int> AggregateAsync(IAsyncEnumerable<int> input, PipelineContext context,
+            [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            await foreach (var _ in inputStream.WithCancellation(cancellationToken))
+            await foreach (var _ in input.WithCancellation(cancellationToken))
             {
             }
 
-            return 999;
+            yield return 999;
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class CollapsingJoinNode : IJoinNode
+    private sealed class CollapsingJoinNode : IJoinNode<int, long, int>
     {
-        public ValueTask<IAsyncEnumerable<object?>> ExecuteAsync(
-            IAsyncEnumerable<object?> inputStream,
-            PipelineContext context,
-            CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult<IAsyncEnumerable<object?>>(Execute(inputStream, cancellationToken));
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
-        private static async IAsyncEnumerable<object?> Execute(
-            IAsyncEnumerable<object?> inputStream,
+        public async IAsyncEnumerable<int> JoinAsync(IAsyncEnumerable<int> left, IAsyncEnumerable<long> right, PipelineContext context,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var total = 0;
 
-            await foreach (var item in inputStream.WithCancellation(cancellationToken))
-            {
-                if (item is int value)
-                    total += value;
-                else if (item is long longValue)
-                    total += (int)longValue;
-            }
+            await foreach (var item in left.WithCancellation(cancellationToken))
+                total += item;
+
+            await foreach (var item in right.WithCancellation(cancellationToken))
+                total += (int)item;
 
             yield return total;
         }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class DrainSinkNode<T> : SinkNode<T>

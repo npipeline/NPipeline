@@ -1,26 +1,26 @@
 using System.Linq.Expressions;
 using System.Reflection;
-using System.Runtime.CompilerServices;
-using NPipeline.Attributes.Nodes;
 using NPipeline.Execution;
 using NPipeline.Execution.Caching;
+using NPipeline.Nodes.Internal;
 using NPipeline.Pipeline;
 using NPipeline.Pipeline.Internals;
 
 namespace NPipeline.Nodes;
 
 /// <summary>
-///     Base class for join nodes that provides common functionality for processing two input streams.
+///     Base class for keyed joins, which read both inputs together in the order their items arrive.
 /// </summary>
 /// <remarks>
-///     A join reads both inputs as one stream and tells them apart by item type. A null item has no type, so it belongs to
-///     neither input and is ignored: no join type emits it, not even an outer join.
+///     A null item is ignored: no join type emits it, not even an outer join.
 /// </remarks>
 /// <typeparam name="TKey">The type of the key used for joining. Must be not-null.</typeparam>
-/// <typeparam name="TIn1">The type of the data from the first input stream.</typeparam>
-/// <typeparam name="TIn2">The type of the data from the second input stream.</typeparam>
+/// <typeparam name="TIn1">The type of the items on the left input.</typeparam>
+/// <typeparam name="TIn2">The type of the items on the right input. It can be the same as <typeparamref name="TIn1" />.</typeparam>
 /// <typeparam name="TOut">The type of the output data after the join.</typeparam>
-public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> : IJoinNode, IReadsInputLazily where TKey : notnull
+public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> 
+    : IJoinNode<TIn1, TIn2, TOut>, IInterleavedJoinNode<TIn1, TIn2, TOut>, IReadsInputLazily
+    where TKey : notnull
 {
     private static readonly Lazy<FallbackProjection<TIn1>> _leftFallbackProjection = new(() =>
         BuildFallbackProjection<TIn1>("left", nameof(CreateOutputFromLeft)), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -35,39 +35,26 @@ public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> : IJoinNode, IReadsIn
     /// </summary>
     protected BaseJoinNode()
     {
-        if (typeof(TIn1).IsAssignableFrom(typeof(TIn2)) || typeof(TIn2).IsAssignableFrom(typeof(TIn1)))
-        {
-            throw new InvalidOperationException(
-                $"Join inputs '{typeof(TIn1).Name}' and '{typeof(TIn2).Name}' cannot be told apart at run time. " +
-                "Use AddSelfJoin, or give the two inputs distinct types.");
-        }
-
         // Build lazily to ensure derived class attributes are available; still only once per node instance.
         _keySelectors = new Lazy<(Func<TIn1, TKey>, Func<TIn2, TKey>)>(GetKeySelectorsInternal, LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
-    /// <summary>
-    ///     Processes the combined input stream and returns a joined output stream as object?.
-    /// </summary>
-    public ValueTask<IAsyncEnumerable<object?>> ExecuteAsync(IAsyncEnumerable<object?> inputStream, PipelineContext context,
-        CancellationToken cancellationToken = default)
-    {
-        var outputStream = ExecuteJoinAsync(inputStream, context, cancellationToken);
+    /// <inheritdoc />
+    /// <remarks>
+    ///     Reads both inputs concurrently. In a pipeline the executor merges them itself, with the node's merge capacity.
+    /// </remarks>
+    public IAsyncEnumerable<TOut> JoinAsync(
+        IAsyncEnumerable<TIn1> left,
+        IAsyncEnumerable<TIn2> right,
+        PipelineContext context,
+        CancellationToken cancellationToken) =>
+        ExecuteJoinAsync(JoinInput.Interleave(left, right, cancellationToken: cancellationToken), context, cancellationToken);
 
-        // IAsyncEnumerable<T> is covariant, so a reference-type output stream needs no per-item re-yielding
-        if (outputStream is IAsyncEnumerable<object?> objectStream)
-            return ValueTask.FromResult(objectStream);
-
-        return ValueTask.FromResult(ToObjectStream(outputStream, cancellationToken));
-
-        async IAsyncEnumerable<object?> ToObjectStream(IAsyncEnumerable<TOut> source, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await foreach (var item in source.WithCancellation(ct).ConfigureAwait(false))
-            {
-                yield return item;
-            }
-        }
-    }
+    IAsyncEnumerable<TOut> IInterleavedJoinNode<TIn1, TIn2, TOut>.JoinInterleavedAsync(
+        IAsyncEnumerable<JoinInput<TIn1, TIn2>> input,
+        PipelineContext context,
+        CancellationToken cancellationToken) =>
+        ExecuteJoinAsync(input, context, cancellationToken);
 
     /// <summary>
     ///     When implemented in a derived class, creates the output item from the two joined input items.
@@ -103,9 +90,13 @@ public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> : IJoinNode, IReadsIn
     }
 
     /// <summary>
-    ///     When implemented in a derived class, performs the join operation on the input stream.
+    ///     When implemented in a derived class, joins the two inputs.
     /// </summary>
-    protected abstract IAsyncEnumerable<TOut> ExecuteJoinAsync(IAsyncEnumerable<object?> inputStream, PipelineContext context,
+    /// <param name="input">The items of both inputs in the order they arrived, each tagged with the input it came from.</param>
+    /// <param name="context">The pipeline context.</param>
+    /// <param name="cancellationToken">A token that is cancelled when the run is.</param>
+    /// <returns>The joined items.</returns>
+    protected abstract IAsyncEnumerable<TOut> ExecuteJoinAsync(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input, PipelineContext context,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -115,83 +106,14 @@ public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> : IJoinNode, IReadsIn
 
     private (Func<TIn1, TKey>, Func<TIn2, TKey>) GetKeySelectorsInternal()
     {
-        // Check if pre-compiled selectors are available from the builder phase
-        if (JoinKeySelectorRegistry.TryGetSelectors(GetType(), out var rawSelector1, out var rawSelector2) &&
-            rawSelector1 is Func<TIn1, TKey> selector1 && rawSelector2 is Func<TIn2, TKey> selector2)
-            return (selector1, selector2);
+        // The builder compiles these when it adds the node. A node run without a builder compiles its own.
+        if (!JoinKeySelectorRegistry.TryGetSelectors(GetType(), out var left, out var right))
+            (left, right) = JoinKeySelectorRegistry.Compile(GetType(), typeof(TKey), typeof(TIn1), typeof(TIn2));
 
-        // Fall back to runtime compilation if pre-compiled selectors are not available
-        var attributes = GetType().GetCustomAttributes<KeySelectorAttribute>().ToList();
-        var selector1Attr = attributes.FirstOrDefault(a => a.TargetType == typeof(TIn1));
-        var selector2Attr = attributes.FirstOrDefault(a => a.TargetType == typeof(TIn2));
+        if (left is not Func<TIn1, TKey> getKey1 || right is not Func<TIn2, TKey> getKey2)
+            throw new InvalidOperationException(ErrorMessages.JoinNodeRequiresTwoKeySelectorAttributes(GetType(), typeof(TIn1), typeof(TIn2)));
 
-        if (selector1Attr is null || selector2Attr is null)
-            throw new InvalidOperationException($"Join node requires two {nameof(KeySelectorAttribute)} declarations, one for each input type.");
-
-        return (
-            CreateKeySelector<TIn1>(selector1Attr.KeyPropertyNames),
-            CreateKeySelector<TIn2>(selector2Attr.KeyPropertyNames)
-        );
-    }
-
-    private Func<T, TKey> CreateKeySelector<T>(IReadOnlyList<string> propertyNames)
-    {
-        var itemParameter = Expression.Parameter(typeof(T), "item");
-
-        var propertyInfos = propertyNames
-            .Select(name => typeof(T).GetProperty(name, BindingFlags.Public | BindingFlags.Instance))
-            .ToList();
-
-        var missingPropertyIndex = propertyInfos.FindIndex(p => p is null);
-
-        if (missingPropertyIndex != -1)
-        {
-            throw new InvalidOperationException(
-                $"Could not find a public instance property named '{propertyNames[missingPropertyIndex]}' on type '{typeof(T).Name}'.");
-        }
-
-        if (propertyNames.Count == 1)
-        {
-            var propertyInfo = propertyInfos[0]!;
-
-            if (propertyInfo.PropertyType != typeof(TKey))
-            {
-                throw new InvalidOperationException(
-                    $"The property '{propertyInfo.Name}' on type '{typeof(T).Name}' is of type '{propertyInfo.PropertyType.Name}', but the join key type TKey is '{typeof(TKey).Name}'.");
-            }
-
-            var propertyAccess = CollectibleAwareExpression.Member(itemParameter, propertyInfo);
-            var castToKeyType = Expression.Convert(propertyAccess, typeof(TKey));
-            return Expression.Lambda<Func<T, TKey>>(castToKeyType, itemParameter).Compile();
-        }
-
-        var tupleTypes = typeof(TKey).GetGenericArguments();
-
-        if (!typeof(TKey).FullName!.StartsWith("System.ValueTuple", StringComparison.Ordinal) || tupleTypes.Length != propertyInfos.Count)
-        {
-            throw new InvalidOperationException(
-                $"When using composite keys, TKey must be a ValueTuple with a number of elements matching the key properties. Expected {propertyInfos.Count} elements for TKey '{typeof(TKey).Name}'.");
-        }
-
-        for (var i = 0; i < propertyInfos.Count; i++)
-        {
-            var propertyInfo = propertyInfos[i]!;
-
-            if (propertyInfo.PropertyType != tupleTypes[i])
-            {
-                throw new InvalidOperationException(
-                    $"The property '{propertyInfo.Name}' on type '{typeof(T).Name}' has type '{propertyInfo.PropertyType.Name}', which does not match the corresponding tuple element type '{tupleTypes[i].Name}' in TKey '{typeof(TKey).Name}'.");
-            }
-        }
-
-        var propertyAccessors = propertyInfos.Select(p => CollectibleAwareExpression.Member(itemParameter, p!)).ToArray<Expression>();
-        var tupleConstructor = typeof(TKey).GetConstructor(tupleTypes);
-
-        if (tupleConstructor is null)
-            throw new InvalidOperationException($"Could not find a constructor for the ValueTuple TKey '{typeof(TKey).Name}'.");
-
-        var newTupleExpression = Expression.New(tupleConstructor, propertyAccessors);
-        return Expression.Lambda<Func<T, TKey>>(newTupleExpression, itemParameter).Compile();
+        return (getKey1, getKey2);
     }
 
     private static FallbackProjection<TSource> BuildFallbackProjection<TSource>(string sideName, string methodName)

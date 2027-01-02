@@ -1,6 +1,8 @@
 using NPipeline.ErrorHandling;
+using NPipeline.Execution;
 using NPipeline.Lineage;
 using NPipeline.Reliability;
+using NPipeline.State;
 using NPipeline.Visualization;
 
 namespace NPipeline.Pipeline.Internals;
@@ -57,9 +59,19 @@ internal sealed class BuilderConfigurationState
     public IPipelineVisualizer? Visualizer { get; set; }
 
     /// <summary>
-    ///     Global execution observer for monitoring pipeline execution.
+    ///     Execution observer given to every run.
     /// </summary>
-    public object? GlobalExecutionObserver { get; set; }
+    public IExecutionObserver? ExecutionObserver { get; set; }
+
+    /// <summary>
+    ///     State manager given to every run.
+    /// </summary>
+    public IPipelineStateManager? StateManager { get; set; }
+
+    /// <summary>
+    ///     Stateful registry given to every run.
+    /// </summary>
+    public IStatefulRegistry? StatefulRegistry { get; set; }
 
     /// <summary>
     ///     Clears all configuration state.
@@ -75,6 +87,8 @@ internal sealed class BuilderConfigurationState
         PipelineLineageSink = null;
         PipelineLineageSinkType = null;
         Visualizer = null;
-        GlobalExecutionObserver = null;
+        ExecutionObserver = null;
+        StateManager = null;
+        StatefulRegistry = null;
     }
 }

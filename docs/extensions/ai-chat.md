@@ -239,7 +239,7 @@ The exception exposes the following diagnostics:
 
 | Property | Description |
 | --- | --- |
-| `ErrorCode` | Always `CHAT_TRANSFORM_ERROR`. |
+| `ErrorCode` | Always `NP0801`, the code for a failed AI call. |
 | `Provider` | Always `chat`. |
 | `OriginalItem` | The item or batch being processed. |
 | `PromptSent` | The user message sent to the model, when available. |

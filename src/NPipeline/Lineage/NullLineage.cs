@@ -45,12 +45,6 @@ public sealed class NullLineage : ILineage
     }
 
     /// <inheritdoc />
-    public (IDataStream unwrappedInput, IAsyncEnumerable<object?> inputLineageContext) PrepareInputWithLineageContext(
-        IDataStream source,
-        CancellationToken ct = default) =>
-        (source, source.ToAsyncEnumerable(ct));
-
-    /// <inheritdoc />
     public IDataStream WrapNodeOutput(IDataStream output, string currentNodeId, Guid pipelineId, string? pipelineName, LineageOptions? options,
         LineageOutcomeReason outcome, CancellationToken ct = default) =>
         output;

@@ -1,14 +1,15 @@
+using NPipeline.Configuration;
 using System.Diagnostics;
 using NPipeline.Attributes.Lineage;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
 using NPipeline.DataFlow.Routing;
-using NPipeline.Execution.Annotations;
 using NPipeline.Execution.Lineage;
 using NPipeline.Execution.Plans;
 using NPipeline.Graph;
 using NPipeline.Lineage;
 using NPipeline.Nodes;
+using NPipeline.Observability;
 using NPipeline.Pipeline;
 
 namespace NPipeline.Execution.Services;
@@ -46,10 +47,10 @@ public sealed class NodeExecutor(
                 or NodeKind.Lookup or NodeKind.Composite or NodeKind.Batch when plan.ExecuteTransform is not null =>
                 ExecuteTransformPlanAsync(plan, graph, context, inputLookup, nodeOutputs, nodeInstances, nodeDefinitionMap, nodeDef, instance),
 
-            NodeKind.Join when plan.ExecuteJoin is not null =>
-                ExecuteJoinPlanAsync(plan, graph, context, inputLookup, nodeOutputs, nodeInstances, nodeDefinitionMap, nodeDef, instance),
+            NodeKind.Join when plan.Join is not null =>
+                ExecuteJoinPlan(plan, graph, context, inputLookup, nodeOutputs, nodeInstances, nodeDefinitionMap, nodeDef, instance),
 
-            NodeKind.Aggregate when plan.ExecuteAggregate is not null =>
+            NodeKind.Aggregate when plan.Aggregate is not null =>
                 ExecuteAggregatePlanAsync(plan, graph, context, inputLookup, nodeOutputs, nodeInstances, nodeDefinitionMap, nodeDef, instance),
 
             NodeKind.Sink or NodeKind.CompositeOutput when plan.ExecuteSink is not null =>
@@ -146,7 +147,7 @@ public sealed class NodeExecutor(
         nodeOutputs[plan.NodeId] = transformed;
     }
 
-    private async Task ExecuteJoinPlanAsync(NodeExecutionPlan plan,
+    private Task ExecuteJoinPlan(NodeExecutionPlan plan,
         PipelineGraph graph,
         PipelineContext context,
         ILookup<string, Edge> inputLookup,
@@ -156,74 +157,40 @@ public sealed class NodeExecutor(
         NodeDefinition nodeDef,
         INode instance)
     {
-        // One handle for the whole node: the merge can finish reading the inputs before the output is read, so the
-        // inputs count on the handle the output holds rather than releasing their own and ending the observation early.
-        var observabilityScope = context.NodeEnvironment.NodeExecutionScopeRegistry.BeginNodeScope(plan.NodeId);
-
-        // Gather inputs and merge using existing merge service (still reflection-free path).
-        var joinInputPipes = new List<IDataStream>();
-
-        foreach (var edge in inputLookup[plan.NodeId])
+        try
         {
-            var edgeInput = TrackInputFlow(context, plan.NodeId, ResolveEdgeInput(edge, nodeOutputs, plan.NodeId));
-            joinInputPipes.Add(NodeItemCounting.Wrap(edgeInput, observabilityScope, NodeItemCount.Processed, ownsScope: false));
-        }
+            // One handle for the whole node: the merge can finish reading the inputs before the output is read, so the
+            // inputs count on the handle the output holds rather than releasing their own and ending the observation early.
+            var observabilityScope = context.NodeEnvironment.NodeExecutionScopeRegistry.BeginNodeScope(plan.NodeId);
+            var left = new List<IDataStream>(1);
+            var right = new List<IDataStream>(1);
 
-        var merged = await pipeMergeService
-            .MergeAsync(nodeDef, instance, joinInputPipes, ExecutionAnnotationsService.GetMergeCapacity(graph, plan.NodeId), context.CancellationToken)
-            .ConfigureAwait(false);
-        IDataStream output;
-
-        if (graph.Lineage.ItemLevelLineageEnabled)
-        {
-            var (unwrappedInput, inputLineageContext) = lineage.PrepareInputWithLineageContext(merged, context.CancellationToken);
-            context.RegisterForDisposal(unwrappedInput as IAsyncDisposable ?? merged);
-
-            unwrappedInput = NodeTimingDataStreamWrapper.WrapInputWait(unwrappedInput, observabilityScope);
-
-            var rawOutput = await plan.ExecuteJoin!(instance, [unwrappedInput], context, context.CancellationToken).ConfigureAwait(false);
-            var expectedOut = nodeDef.OutputType ?? rawOutput.GetDataType();
-
-            if (rawOutput.GetDataType() != expectedOut)
-                rawOutput = AdaptOutput(plan, rawOutput, expectedOut, $"JoinResult_{plan.NodeId}");
-
-            output = lineage.WrapNodeOutputFromInputLineage(
-                rawOutput,
-                inputLineageContext,
-                plan.NodeId,
-                context.RunIdentity.PipelineId,
-                context.RunIdentity.PipelineName,
-                graph.Lineage.LineageOptions,
-                LineageOutcomeReason.Joined,
-                nodeDef.LineageMapperType,
-                context.CancellationToken);
-        }
-        else
-        {
-            merged = NodeTimingDataStreamWrapper.WrapInputWait(merged, observabilityScope);
-            output = await plan.ExecuteJoin!(instance, [merged], context, context.CancellationToken).ConfigureAwait(false);
-
-            // Ensure typed output if delegate returned an untyped/object pipe
-            if (nodeDef.OutputType is not null && output.GetDataType() != nodeDef.OutputType)
+            foreach (var edge in inputLookup[plan.NodeId])
             {
-                output = AdaptOutput(plan, output, nodeDef.OutputType, $"JoinResult_{plan.NodeId}");
+                var source = nodeDefinitionMap.GetValueOrDefault(edge.SourceNodeId);
 
-                if (output.GetDataType() != nodeDef.OutputType)
-                {
-                    throw new InvalidOperationException(
-                        ErrorMessages.NodeOutputTypeMismatch(plan.NodeId, "Join", nodeDef.OutputType, output.GetDataType()));
-                }
+                var side = JoinEdges.ResolveSide(edge, nodeDef, source?.OutputType) ?? throw new InvalidOperationException(
+                    ErrorMessages.JoinInputSideUnknown(source?.Name ?? edge.SourceNodeId, source?.OutputType, nodeDef.Name, nodeDef.InputType,
+                        nodeDef.SecondInputType));
+
+                var input = TrackInputFlow(context, plan.NodeId, ResolveEdgeInput(edge, nodeOutputs, plan.NodeId));
+                input = NodeItemCounting.Wrap(input, observabilityScope, NodeItemCount.Processed, ownsScope: false);
+                (side == JoinInputSide.Left ? left : right).Add(input);
             }
+
+            var (output, inputLineage) = plan.Join!.Run(instance, plan.NodeId, left, right,
+                graph.ExecutionOptions.NodeOptions.Get<MergeOptions>(plan.NodeId)?.Capacity, graph.Lineage.ItemLevelLineageEnabled, observabilityScope,
+                context);
+
+            PublishOutput(plan, graph, context, nodeOutputs, nodeInstances, nodeDef, output, inputLineage, LineageOutcomeReason.Joined,
+                observabilityScope);
+
+            return Task.CompletedTask;
         }
-
-        output = NodeItemCounting.Wrap(output, observabilityScope, NodeItemCount.Emitted, ownsScope: true);
-
-        var counter = context.Observability.ProcessedItemsCounter;
-        output = dataStreamWrapperService.WrapWithCountingAndBranching(output, counter, context, graph, plan.NodeId, nodeInstances);
-        var disposable = output as IAsyncDisposable;
-        context.RegisterForDisposal(disposable);
-
-        nodeOutputs[plan.NodeId] = output;
+        catch (Exception ex)
+        {
+            return Task.FromException(ex);
+        }
     }
 
     private async Task ExecuteAggregatePlanAsync(NodeExecutionPlan plan,
@@ -245,54 +212,45 @@ public sealed class NodeExecutor(
 
         input = NodeItemCounting.Wrap(input, observabilityScope, NodeItemCount.Processed, ownsScope: false);
 
-        IDataStream output;
+        var (output, inputLineage) = plan.Aggregate!.Run(instance, plan.NodeId, input, graph.Lineage.ItemLevelLineageEnabled, observabilityScope, context);
 
-        if (graph.Lineage.ItemLevelLineageEnabled)
+        PublishOutput(plan, graph, context, nodeOutputs, nodeInstances, nodeDef, output, inputLineage, LineageOutcomeReason.Aggregated, observabilityScope);
+    }
+
+    /// <summary>
+    ///     Continues the lineage of a join's or an aggregate's inputs on its output, counts the output, and makes it available
+    ///     to the nodes downstream.
+    /// </summary>
+    private void PublishOutput(NodeExecutionPlan plan,
+        PipelineGraph graph,
+        PipelineContext context,
+        IDictionary<string, IDataStream?> nodeOutputs,
+        IReadOnlyDictionary<string, INode> nodeInstances,
+        NodeDefinition nodeDef,
+        IDataStream output,
+        IAsyncEnumerable<object?>? inputLineage,
+        LineageOutcomeReason outcome,
+        IAutoObservabilityScope observabilityScope)
+    {
+        if (inputLineage is not null)
         {
-            var (unwrappedInput, inputLineageContext) = lineage.PrepareInputWithLineageContext(input, context.CancellationToken);
-            context.RegisterForDisposal(unwrappedInput as IAsyncDisposable ?? input);
-
-            unwrappedInput = NodeTimingDataStreamWrapper.WrapInputWait(unwrappedInput, observabilityScope);
-            output = await plan.ExecuteAggregate!(instance, unwrappedInput, context, context.CancellationToken).ConfigureAwait(false);
-
-            // Adapt aggregate output to declared OutputType prior to lineage wrapping so sinks get strongly typed pipes.
-            if (nodeDef.OutputType is not null && output.GetDataType() != nodeDef.OutputType)
-                output = AdaptOutput(plan, output, nodeDef.OutputType, $"AggregateResult_{plan.NodeId}");
-
             output = lineage.WrapNodeOutputFromInputLineage(
                 output,
-                inputLineageContext,
+                inputLineage,
                 plan.NodeId,
                 context.RunIdentity.PipelineId,
                 context.RunIdentity.PipelineName,
                 graph.Lineage.LineageOptions,
-                LineageOutcomeReason.Aggregated,
+                outcome,
                 nodeDef.LineageMapperType,
                 context.CancellationToken);
         }
-        else
-        {
-            input = NodeTimingDataStreamWrapper.WrapInputWait(input, observabilityScope);
-            output = await plan.ExecuteAggregate!(instance, input, context, context.CancellationToken).ConfigureAwait(false);
-
-            // Ensure output pipe matches declared result type for downstream strict casting (e.g., SinkNode<T>).
-            if (nodeDef.OutputType is not null && output.GetDataType() != nodeDef.OutputType)
-            {
-                output = AdaptOutput(plan, output, nodeDef.OutputType, $"AggregateResult_{plan.NodeId}");
-
-                if (output.GetDataType() != nodeDef.OutputType)
-                {
-                    throw new InvalidOperationException(
-                        ErrorMessages.NodeOutputTypeMismatch(plan.NodeId, "Aggregate", nodeDef.OutputType, output.GetDataType()));
-                }
-            }
-        }
 
         output = NodeItemCounting.Wrap(output, observabilityScope, NodeItemCount.Emitted, ownsScope: true);
+        output = dataStreamWrapperService.WrapWithCountingAndBranching(output, context.Observability.ProcessedItemsCounter, context, graph, plan.NodeId,
+            nodeInstances);
 
-        var counter = context.Observability.ProcessedItemsCounter;
-        output = dataStreamWrapperService.WrapWithCountingAndBranching(output, counter, context, graph, plan.NodeId, nodeInstances);
-        context.RegisterForDisposal(output as IAsyncDisposable ?? input);
+        context.RegisterForDisposal(output);
         nodeOutputs[plan.NodeId] = output;
     }
 
@@ -387,15 +345,14 @@ public sealed class NodeExecutor(
 
         var nodeDef = nodeDefinitions[nodeId];
 
-        if (nodeDef.Kind != NodeKind.Join)
-            ValidateRuntimeInputContract(graph, nodeId, inputPipes);
+        ValidateRuntimeInputContract(graph, nodeId, inputPipes);
 
         if (inputPipes.Count == 1)
             return inputPipes[0];
 
         var targetNode = nodeInstances[nodeId];
         return await pipeMergeService
-            .MergeAsync(nodeDef, targetNode, inputPipes, ExecutionAnnotationsService.GetMergeCapacity(graph, nodeId), cancellationToken)
+            .MergeAsync(nodeDef, targetNode, inputPipes, graph.ExecutionOptions.NodeOptions.Get<MergeOptions>(nodeId)?.Capacity, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -423,10 +380,7 @@ public sealed class NodeExecutor(
 
     private static void ValidateRuntimeInputContract(PipelineGraph graph, string nodeId, IReadOnlyList<IDataStream> inputPipes)
     {
-        if (graph.ExecutionOptions.NodeExecutionAnnotations?.TryGetValue(
-                ExecutionAnnotationKeys.RuntimeStreamContractForNode(nodeId),
-                out var contractObj) != true ||
-            contractObj is not RuntimeNodeStreamContract { EffectiveInputItemType: { } expectedType })
+        if (graph.ExecutionOptions.StreamContracts?.GetValueOrDefault(nodeId) is not { EffectiveInputItemType: { } expectedType })
             return;
 
         foreach (var pipe in inputPipes)
@@ -437,16 +391,5 @@ public sealed class NodeExecutor(
             if (!expectedType.IsAssignableFrom(actualType))
                 throw new InvalidOperationException(ErrorMessages.InputStreamContractMismatch(nodeId, expectedType, actualType));
         }
-    }
-
-    private static IDataStream AdaptOutput(NodeExecutionPlan plan, IDataStream output, Type expectedType, string streamName)
-    {
-        if (plan.AdaptOutput is null)
-        {
-            throw new InvalidOperationException(
-                ErrorMessages.OutputAdaptationUnavailable(plan.NodeId, expectedType, output.GetDataType()));
-        }
-
-        return plan.AdaptOutput(output, streamName);
     }
 }

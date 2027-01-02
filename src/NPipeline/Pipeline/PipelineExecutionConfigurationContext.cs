@@ -14,6 +14,7 @@ public sealed class PipelineExecutionConfigurationContext
     // Terminal nodes below a fan-out execute concurrently, so this is written from several threads.
     private readonly ConcurrentDictionary<string, InputFlow> _inputFlow = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PipelineResilienceOptions> _nodeResilience = new();
+    private readonly Dictionary<string, IResiliencePolicy> _nodeResiliencePolicies = new();
 
     internal PipelineExecutionConfigurationContext(PipelineOptimizationProfile optimizationProfile)
     {
@@ -64,6 +65,27 @@ public sealed class PipelineExecutionConfigurationContext
     }
 
     /// <summary>
+    ///     The policy that decides for <paramref name="nodeId" />: the node's own, or else the pipeline's.
+    /// </summary>
+    /// <param name="nodeId">The node id.</param>
+    public IResiliencePolicy GetResiliencePolicy(string nodeId)
+    {
+        ArgumentNullException.ThrowIfNull(nodeId);
+
+        return _nodeResiliencePolicies.TryGetValue(nodeId, out var policy)
+            ? policy
+            : ResiliencePolicy;
+    }
+
+    /// <summary>
+    ///     Sets the node's own resilience policy for the current run.
+    /// </summary>
+    internal void SetNodeResiliencePolicy(string nodeId, IResiliencePolicy policy)
+    {
+        _nodeResiliencePolicies[nodeId] = policy;
+    }
+
+    /// <summary>
     ///     Sets the node's own resilience options for the current run.
     /// </summary>
     internal void SetNodeResilienceOptions(string nodeId, PipelineResilienceOptions options)
@@ -78,6 +100,7 @@ public sealed class PipelineExecutionConfigurationContext
     {
         Resilience = PipelineResilienceOptions.None;
         _nodeResilience.Clear();
+        _nodeResiliencePolicies.Clear();
         _inputFlow.Clear();
     }
 

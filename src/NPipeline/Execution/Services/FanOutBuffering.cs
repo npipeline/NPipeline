@@ -1,5 +1,4 @@
 using NPipeline.DataFlow.Branching;
-using NPipeline.Execution.Annotations;
 using NPipeline.Graph;
 using NPipeline.Nodes;
 
@@ -45,15 +44,16 @@ internal static class FanOutBuffering
         out string? outOfStepReader)
     {
         outOfStepReader = null;
-        var annotations = graph.ExecutionOptions.NodeExecutionAnnotations;
+        var options = graph.ExecutionOptions.NodeOptions;
 
-        if (annotations?.GetValueOrDefault(ExecutionAnnotationKeys.BranchOptionsForNode(nodeId)) is BranchOptions options)
-            return options.PerSubscriberBufferCapacity;
+        if (options.GetOwn<BranchOptions>(nodeId) is { } own)
+            return own.PerSubscriberBufferCapacity;
 
-        var capacity = annotations?.GetValueOrDefault(ExecutionAnnotationKeys.GlobalBranchingCapacity) as int?
-                       ?? BranchOptions.DefaultPerSubscriberBufferCapacity;
+        var capacity = options.GetDefault<BranchOptions>() is { } pipelineDefault
+            ? pipelineDefault.PerSubscriberBufferCapacity
+            : BranchOptions.DefaultPerSubscriberBufferCapacity;
 
-        if (capacity <= 0)
+        if (capacity is null)
             return null;
 
         outOfStepReader = FindOutOfStepReader(graph, nodeId, nodeInstances);
@@ -107,8 +107,8 @@ internal static class FanOutBuffering
         if (topology.OutgoingFrom(node.Id).IsEmpty)
             return true;
 
-        return node.Kind is NodeKind.Aggregate
-            ? instance is not IReadsInputLazily
-            : instance is null || NodeExecutionStrategyResolver.Resolve(node, instance) is not (IReadsInputLazily or IResumableExecutionStrategy);
+        // An aggregate returns its output stream before it can wait for any input.
+        return node.Kind is not NodeKind.Aggregate &&
+               (instance is null || NodeExecutionStrategyResolver.Resolve(node, instance) is not (IReadsInputLazily or IResumableExecutionStrategy));
     }
 }

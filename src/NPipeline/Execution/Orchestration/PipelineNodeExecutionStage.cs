@@ -174,8 +174,6 @@ internal sealed class PipelineNodeExecutionStage(
     {
         context.CancellationToken.ThrowIfCancellationRequested();
 
-        ApplyPerNodeExecutionAnnotation(setup.Graph, context, nodeDef.Id);
-
         var nodeInstance = setup.NodeInstances[nodeDef.Id];
         var nodeScope = observabilitySurface.BeginNode(context, setup.Graph, nodeDef, nodeInstance);
 
@@ -241,22 +239,6 @@ internal sealed class PipelineNodeExecutionStage(
         }
 
         return false;
-    }
-
-    private static void ApplyPerNodeExecutionAnnotation(PipelineGraph graph, PipelineContext context, string nodeId)
-    {
-        if (graph.ExecutionOptions.NodeExecutionAnnotations != null &&
-            graph.ExecutionOptions.NodeExecutionAnnotations.TryGetValue(nodeId, out var annotation))
-            context.NodeEnvironment.NodeExecutionScopeRegistry.SetNodeExecutionAnnotation(nodeId, annotation);
-        else
-            _ = context.NodeEnvironment.NodeExecutionScopeRegistry.RemoveNodeExecutionAnnotation(nodeId);
-
-        if (graph.ExecutionOptions.NodeExecutionAnnotations != null &&
-            graph.ExecutionOptions.NodeExecutionAnnotations.TryGetValue(ExecutionAnnotationKeys.NodeResiliencePolicyForNode(nodeId),
-                out var policyAnnotation) &&
-            policyAnnotation is IResiliencePolicy nodePolicy)
-            context.NodeEnvironment.NodeExecutionScopeRegistry.SetRuntimeAnnotation(ExecutionAnnotationKeys.NodeResiliencePolicyForNode(nodeId),
-                context.ApplyResiliencePolicyOverride(nodeId, nodePolicy));
     }
 
     private async Task ExecuteNodeWithRetriesAsync(

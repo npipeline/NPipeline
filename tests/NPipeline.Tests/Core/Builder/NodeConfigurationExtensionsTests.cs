@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using NPipeline.DataFlow;
-using NPipeline.Execution.Annotations;
 using NPipeline.Execution.Strategies;
 using NPipeline.Graph;
 using NPipeline.Nodes;
@@ -121,7 +120,7 @@ public sealed class NodeConfigurationExtensionsTests
     #region AddResiliencePolicyForNode Tests
 
     [Fact]
-    public void AddResiliencePolicyForNode_WithValidPolicy_ConfiguresAnnotation()
+    public void AddResiliencePolicyForNode_WithValidPolicy_StoresThePolicy()
     {
         // Arrange
         var builder = new PipelineBuilder();
@@ -132,9 +131,7 @@ public sealed class NodeConfigurationExtensionsTests
         builder.AddResiliencePolicy(handle, policy);
 
         // Assert
-        var key = ExecutionAnnotationKeys.NodeResiliencePolicyForNode(handle.Id);
-        _ = builder.NodeState.ExecutionAnnotations.Should().ContainKey(key);
-        _ = builder.NodeState.ExecutionAnnotations[key].Should().BeSameAs(policy);
+        _ = builder.NodeState.ResiliencePolicies[handle.Id].Should().BeSameAs(policy);
     }
 
     [Fact]
@@ -237,9 +234,7 @@ public sealed class NodeConfigurationExtensionsTests
 
         // Act & Assert
         _ = builder.NodeState.ResilienceOverrides.Should().ContainKey(handle.Id);
-        var key = ExecutionAnnotationKeys.NodeResiliencePolicyForNode(handle.Id);
-        _ = builder.NodeState.ExecutionAnnotations.Should().ContainKey(key);
-        _ = builder.NodeState.ExecutionAnnotations[key].Should().BeOfType<TestErrorHandler>();
+        _ = builder.NodeState.ResiliencePolicies[handle.Id].Should().BeOfType<TestErrorHandler>();
     }
 
     [Fact]

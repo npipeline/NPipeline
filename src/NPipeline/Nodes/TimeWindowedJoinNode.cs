@@ -87,7 +87,7 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
     public long LateItemsDropped => Interlocked.Read(ref _lateItemsDropped);
 
     /// <inheritdoc />
-    protected override async IAsyncEnumerable<TOut> ExecuteJoinAsync(IAsyncEnumerable<object?> inputStream, PipelineContext context,
+    protected override async IAsyncEnumerable<TOut> ExecuteJoinAsync(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input, PipelineContext context,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // All state is local to one execution, so a node retry or a second run starts clean.
@@ -114,10 +114,13 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
 
         try
         {
-            await foreach (var item in inputStream.WithCancellation(cancellationToken).ConfigureAwait(false))
+            await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                if (item is TIn1 item1)
+                if (item.Side == JoinInputSide.Left)
                 {
+                    if (item.Left is not { } item1)
+                        continue;
+
                     var timestamp1 = TimestampUtils.ResolveEventTime(item1, _timestampExtractor1);
                     sawLeft = true;
                     if (timestamp1 > maxTs1)
@@ -176,8 +179,11 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
                         }
                     }
                 }
-                else if (item is TIn2 item2)
+                else
                 {
+                    if (item.Right is not { } item2)
+                        continue;
+
                     var timestamp2 = TimestampUtils.ResolveEventTime(item2, _timestampExtractor2);
                     sawRight = true;
                     if (timestamp2 > maxTs2)
@@ -231,11 +237,6 @@ public abstract class TimeWindowedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNod
                         }
                     }
                 }
-                else
-                {
-                    continue;
-                }
-
                 // The watermark is re-evaluated on every item: the check is a subtraction, a comparison and a queue
                 // peek, so throttling it on the wall clock saved nothing and held every window of a fast replay.
                 var candidate = sawLeft && sawRight

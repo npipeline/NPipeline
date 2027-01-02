@@ -11,7 +11,8 @@ namespace NPipeline.Configuration;
 ///     The window assigner strategy to use for defining time windows (required).
 /// </param>
 /// <param name="TimestampExtractor">
-///     Optional timestamp extractor for the input type. If not provided, system time of arrival will be used.
+///     Optional timestamp extractor for the input type. It overrides <see cref="DataFlow.ITimestamped" />. Without one, items
+///     that aren't <see cref="DataFlow.ITimestamped" /> use their arrival time.
 ///     Default is null.
 /// </param>
 /// <param name="MaxOutOfOrderness">

@@ -117,12 +117,13 @@ public sealed class PipelineGraphBuilder
     private IDeadLetterSink? _deadLetterSink;
     private Type? _deadLetterSinkType;
     private ImmutableArray<Edge> _edges = [];
+    private ExecutionOptionsConfiguration _executionOptions = ExecutionOptionsConfiguration.Default;
     private bool _itemLevelLineageEnabled;
     private LineageOptions? _lineageOptions;
     private ILineageSink? _lineageSink;
     private Type? _lineageSinkType;
-    private ImmutableDictionary<string, object> _nodeExecutionAnnotations = ImmutableDictionary<string, object>.Empty;
     private ImmutableDictionary<string, PipelineResilienceOptions> _nodeResilience = ImmutableDictionary<string, PipelineResilienceOptions>.Empty;
+    private ImmutableDictionary<string, IResiliencePolicy>? _nodeResiliencePolicies;
     private ImmutableArray<NodeDefinition> _nodes = [];
     private IPipelineLineageSink? _pipelineLineageSink;
     private Type? _pipelineLineageSinkType;
@@ -130,7 +131,6 @@ public sealed class PipelineGraphBuilder
     private PipelineResilienceOptions? _resilience;
     private IResiliencePolicy? _resiliencePolicy;
     private Type? _resiliencePolicyType;
-    private IPipelineVisualizer? _visualizer;
 
     /// <summary>
     ///     Creates a new PipelineGraphBuilder.
@@ -344,24 +344,13 @@ public sealed class PipelineGraphBuilder
     }
 
     /// <summary>
-    ///     Sets the node execution annotations.
+    ///     Sets the nodes' options and the pipeline's defaults for them.
     /// </summary>
-    /// <param name="annotations">The node execution annotations.</param>
+    /// <param name="options">The options.</param>
     /// <returns>The builder instance for method chaining.</returns>
-    public PipelineGraphBuilder WithNodeExecutionAnnotations(ImmutableDictionary<string, object>? annotations)
+    public PipelineGraphBuilder WithNodeOptions(NodeOptionsCollection? options)
     {
-        _nodeExecutionAnnotations = annotations ?? ImmutableDictionary<string, object>.Empty;
-        return this;
-    }
-
-    /// <summary>
-    ///     Sets the node execution annotations.
-    /// </summary>
-    /// <param name="annotations">The node execution annotations.</param>
-    /// <returns>The builder instance for method chaining.</returns>
-    public PipelineGraphBuilder WithNodeExecutionAnnotations(IDictionary<string, object>? annotations)
-    {
-        _nodeExecutionAnnotations = annotations?.ToImmutableDictionary() ?? ImmutableDictionary<string, object>.Empty;
+        _executionOptions = _executionOptions with { NodeOptions = options ?? NodeOptionsCollection.Empty };
         return this;
     }
 
@@ -372,7 +361,7 @@ public sealed class PipelineGraphBuilder
     /// <returns>The builder instance for method chaining.</returns>
     public PipelineGraphBuilder WithVisualizer(IPipelineVisualizer? visualizer)
     {
-        _visualizer = visualizer;
+        _executionOptions = _executionOptions with { Visualizer = visualizer };
         return this;
     }
 
@@ -391,6 +380,7 @@ public sealed class PipelineGraphBuilder
         _deadLetterSinkType = config.DeadLetterSinkType;
         _resilience = config.Resilience;
         _nodeResilience = config.NodeResilience ?? ImmutableDictionary<string, PipelineResilienceOptions>.Empty;
+        _nodeResiliencePolicies = config.NodeResiliencePolicies;
 
         return this;
     }
@@ -423,9 +413,7 @@ public sealed class PipelineGraphBuilder
     {
         ArgumentNullException.ThrowIfNull(config);
 
-        _nodeExecutionAnnotations = config.NodeExecutionAnnotations ?? ImmutableDictionary<string, object>.Empty;
-        _visualizer = config.Visualizer;
-
+        _executionOptions = config;
         return this;
     }
 
@@ -448,6 +436,7 @@ public sealed class PipelineGraphBuilder
                 DeadLetterSinkType = _deadLetterSinkType,
                 Resilience = _resilience,
                 NodeResilience = _nodeResilience,
+                NodeResiliencePolicies = _nodeResiliencePolicies,
             },
             Lineage = new LineageConfiguration
             {
@@ -458,11 +447,7 @@ public sealed class PipelineGraphBuilder
                 PipelineLineageSinkType = _pipelineLineageSinkType,
                 LineageOptions = _lineageOptions,
             },
-            ExecutionOptions = new ExecutionOptionsConfiguration
-            {
-                NodeExecutionAnnotations = _nodeExecutionAnnotations,
-                Visualizer = _visualizer,
-            },
+            ExecutionOptions = _executionOptions,
         };
 
         return graph;

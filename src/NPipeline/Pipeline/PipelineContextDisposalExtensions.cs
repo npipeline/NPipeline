@@ -27,11 +27,6 @@ internal static class PipelineContextDisposalExtensions
         return instance;
     }
 
-    /// <summary>
-    ///     Convenience for constructing a disposable/async-disposable instance and immediately registering ownership.
-    /// </summary>
-    public static T CreateAndRegister<T>(this PipelineContext context, T instance) => context.RegisterIfAsyncDisposable(instance);
-
     private sealed class AsyncDisposableWrapper(IDisposable inner) : IAsyncDisposable
     {
         public ValueTask DisposeAsync()

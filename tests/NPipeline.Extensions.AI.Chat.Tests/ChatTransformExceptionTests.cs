@@ -20,7 +20,7 @@ public class ChatTransformExceptionTests
 
         Assert.Equal("Something went wrong", ex.Message);
         Assert.Equal(inner, ex.InnerException);
-        Assert.Equal("CHAT_TRANSFORM_ERROR", ex.ErrorCode);
+        Assert.Equal("NP0801", ex.ErrorCode);
         Assert.Equal("chat", ex.Provider);
         Assert.NotNull(ex.OriginalItem);
         Assert.Equal("Classify: hello", ex.PromptSent);

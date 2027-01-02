@@ -35,10 +35,12 @@ var customers = builder.AddSource<CustomerSource, Customer>("customers");
 var join = builder.AddJoin<OrderCustomerJoin, Order, Customer, OrderWithCustomer>("join");
 var sink = builder.AddSink<ResultSink, OrderWithCustomer>("results");
 
-builder.Connect(orders, join);     // first input
-builder.Connect(customers, join);  // second input
+builder.Connect(orders, join.Left);
+builder.Connect(customers, join.Right);
 builder.Connect(join, sink);
 ```
+
+`join.Left` and `join.Right` are typed, so connecting a source to the wrong input is a compile-time error. When the two inputs have different types, you can also write `builder.Connect(orders, join)`, and NPipeline picks the input that the type fits.
 
 ### Join Types
 
@@ -55,7 +57,23 @@ Each item is paired with every item on the other side that shares its key. For e
 
 A **null** key never matches anything (as in SQL). An outer join still emits the row, through its side's fallback method; an inner join discards it.
 
-Input types must be distinct. Joins with identical or assignable input types are rejected at construction because the system cannot distinguish them at runtime. Use `AddSelfJoin` to join a stream with itself, or give the two inputs distinct wrapper types.
+A join ignores null items, whatever the join type.
+
+### Two Inputs of the Same Type
+
+A join knows each item by the input it arrives on, so both inputs can have the same type. If they also share a key, one `[KeySelector]` that names the type serves both. To give each input its own key, name the side instead of the type:
+
+```csharp
+[KeySelector(JoinInputSide.Left, nameof(Employee.ManagerId))]
+[KeySelector(JoinInputSide.Right, nameof(Employee.Id))]
+public class ManagerJoin : KeyedJoinNode<int, Employee, Employee, Report>
+{
+    public override Report CreateOutput(Employee employee, Employee manager)
+        => new(employee, manager);
+}
+```
+
+Connect the sources to `join.Left` and `join.Right`. The shorter `builder.Connect(source, join)` doesn't compile for this join, because the type alone doesn't say which input it means. To write the join as lambdas instead of a class, use [`AddSelfJoin`](#self-joins).
 
 ### Memory Limits
 
@@ -129,7 +147,7 @@ public class TradeSettlementJoin
 
 Within a window, time-windowed joins pair items the same way keyed joins do. They use [watermarks](../reference/glossary.md#watermark) to close expired windows and release memory. For outer joins, the unmatched items in a window are emitted when that window closes.
 
-Watermarks are computed from the **same event time** used to assign windows: the item's `ITimestamped.Timestamp`, or the corresponding `timestampExtractor`, or arrival time when neither is available. Historical, replayed or back-filled data therefore joins correctly.
+Watermarks are computed from the **same event time** used to assign windows: the corresponding `timestampExtractor`, or the item's `ITimestamped.Timestamp` when there is no extractor, or arrival time when neither is available. Historical, replayed or back-filled data therefore joins correctly.
 
 The join's watermark advances only when both inputs produce an item. It follows the slower input to prevent faster inputs from prematurely evicting windows from the slower stream. An input that never produces holds all state until the end of the stream.
 
@@ -203,22 +221,72 @@ Otherwise, a missing value looks the same as a stored default.
 | In-Memory Lookup | One live stream + one static reference dataset |
 | Custom Lookup | One live stream + dynamic lookups (DB, API) per item |
 
-A join tells its two inputs apart by item type. A null item has no type, so a join ignores it, whatever the join type.
-
 A join reads both of its inputs concurrently, so an unbounded live input on one side does not starve the other. A consequence is that the order in which items from the two sides reach the join is not deterministic: pairing and output content are deterministic, but the order of join output across the two inputs is not.
 
 ## Self-Joins
 
-To join a stream with itself (e.g., matching related events), use `AddSelfJoin`:
+To join two streams of the same type without writing a class, use `AddSelfJoin`. It adds the join and connects both sources:
 
 ```csharp
-builder.AddSelfJoin<Event, string, MatchedEvent>(
-    leftSource, rightSource, "self-join",
-    outputFactory: (e1, e2) => new MatchedEvent(e1, e2),
+var matched = builder.AddSelfJoin(
+    requests, responses, "match-events",
+    outputFactory: (request, response) => new MatchedEvent(request, response),
     leftKeySelector: e => e.CorrelationId);
+
+builder.Connect(matched, sink);
 ```
 
-`AddSelfJoin` takes the optional `cardinality` and `duplicateKeyPolicy` parameters for a [one-to-one join](#one-to-one-joins). A dead-lettered duplicate is the original item, not the wrapper the self-join uses internally.
+To join a stream with itself, pass the same node as both sources. Set `rightKeySelector` when the right input has a different key:
+
+```csharp
+var reports = builder.AddSelfJoin(
+    employees, employees, "managers",
+    outputFactory: (employee, manager) => new Report(employee, manager),
+    leftKeySelector: employee => employee.ManagerId,
+    rightKeySelector: manager => manager.Id);
+```
+
+For an outer join, set `joinType` and the `leftFallback` and `rightFallback` functions that build the output for unmatched items. For a [one-to-one join](#one-to-one-joins), set `cardinality` and `duplicateKeyPolicy`.
+
+## Custom Joins
+
+When neither base class fits, implement `IJoinNode<TIn1, TIn2, TOut>`. `JoinAsync` receives both inputs as typed streams. For example, this join loads its right input into memory and then streams the left input past it:
+
+```csharp
+public sealed class PriceJoin : IJoinNode<Order, Price, PricedOrder>
+{
+    public async IAsyncEnumerable<PricedOrder> JoinAsync(
+        IAsyncEnumerable<Order> left,
+        IAsyncEnumerable<Price> right,
+        PipelineContext context,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var prices = new Dictionary<string, Price>();
+
+        await foreach (var price in right.WithCancellation(cancellationToken))
+            prices[price.Sku] = price;
+
+        await foreach (var order in left.WithCancellation(cancellationToken))
+            yield return new PricedOrder(order, prices.GetValueOrDefault(order.Sku));
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+```
+
+Reading one input to its end first is safe only when that input ends. If both inputs can be live, read them together with `JoinInput.Interleave`, which returns the items of both in the order they arrive:
+
+```csharp
+await foreach (var input in JoinInput.Interleave(left, right, cancellationToken: cancellationToken))
+{
+    if (input.Side == JoinInputSide.Left)
+        HandleOrder(input.Left!);
+    else
+        HandlePrice(input.Right!);
+}
+```
+
+NPipeline can't tell the order in which a custom join reads its inputs, which affects fan-out nodes upstream of it. See [Buffering and backpressure](branching-and-merging.md#buffering-and-backpressure).
 
 ## Next Steps
 

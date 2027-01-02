@@ -1,184 +1,98 @@
+using System.Runtime.CompilerServices;
 using AwesomeAssertions;
+using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
-using NPipeline.Execution.Services;
+using NPipeline.Execution.Plans;
+using NPipeline.Nodes;
+using NPipeline.Pipeline;
+using NPipeline.Tests.Reliability.Behavior;
 
 namespace NPipeline.Tests.Core.Execution;
 
+/// <summary>
+///     Null items reach joins and aggregates, and null results leave them, unchanged.
+/// </summary>
 public sealed class NodeExecutorNullHandlingTests
 {
     [Fact]
-    public async Task BuildOutputAdapter_WithReferenceTypeNullItems_YieldsNull()
+    public async Task Aggregate_OfReferenceTypes_ReceivesAndEmitsNulls() =>
+        (await RunThroughAggregateAsync<string?>("value1", null, "value3")).Should().Equal("value1", null, "value3");
+
+    [Fact]
+    public async Task Aggregate_OfNullableValueTypes_ReceivesAndEmitsNulls() =>
+        (await RunThroughAggregateAsync<int?>(1, null, 3)).Should().Equal(1, null, 3);
+
+    [Fact]
+    public async Task Join_ReceivesAndEmitsNullsOnBothInputs()
     {
-        var adapter = NodeInstantiationService.BuildOutputAdapter(typeof(string))!;
-        var input = new List<object?> { "value1", null, "value3" }.ToAsyncEnumerable();
-        var inputPipe = new DataStream<object?>(input);
+        var sink = new CollectingSink<string?>();
 
-        var resultPipe = adapter(inputPipe, "test-stream");
-        var results = new List<string?>();
-
-        await foreach (var item in resultPipe.ToAsyncEnumerable())
+        await BehaviorPipeline.RunAsync(b =>
         {
-            results.Add((string?)item);
-        }
+            var left = b.AddSource(() => new[] { "a", null }, "left");
+            var right = b.AddSource(() => new int?[] { null, 2 }, "right");
+            var join = b.AddJoin<ConcatenateJoin, string?, int?, string?>("join");
+            var k = b.AddSink<CollectingSink<string?>, string?>("sink");
+            _ = b.AddPreconfiguredNodeInstance(k.Id, sink);
+            _ = b.Connect(left, join.Left).Connect(right, join.Right).Connect(join, k);
+        });
 
-        // Assert
-        results.Should().HaveCount(3);
-        results[0].Should().Be("value1");
-        results[1].Should().BeNull();
-        results[2].Should().Be("value3");
+        sink.Items.Should().Equal("a", null, null, "2");
     }
 
     [Fact]
-    public async Task BuildOutputAdapter_WithValueTypeNullItems_YieldsDefault()
+    public async Task Read_AsANullableValueType_ConvertsAStreamOfTheValueType()
     {
-        var adapter = NodeInstantiationService.BuildOutputAdapter(typeof(int))!;
-        var input = new List<object?> { 1, null, 3 }.ToAsyncEnumerable();
-        var inputPipe = new DataStream<object?>(input);
+        // IAsyncEnumerable<int> is not an IAsyncEnumerable<int?>, so this takes the converting path.
+        var items = await NodeInputReader.Read<int?>(new DataStream<int>(new[] { 1, 2 }.ToAsyncEnumerable()), CancellationToken.None).ToListAsync();
 
-        var resultPipe = adapter(inputPipe, "test-stream");
-        var results = new List<int>();
-
-        await foreach (var item in resultPipe.ToAsyncEnumerable())
-        {
-            results.Add((int)item!);
-        }
-
-        // Assert
-        results.Should().HaveCount(3);
-        results[0].Should().Be(1);
-        results[1].Should().Be(0); // default for int
-        results[2].Should().Be(3);
+        items.Should().Equal(1, 2);
     }
 
     [Fact]
-    public async Task BuildOutputAdapter_WithNonNullableValueTypeNullItems_YieldsDefault()
+    public async Task Read_AsObject_ConvertsAStreamOfNullableValues()
     {
-        var adapter = NodeInstantiationService.BuildOutputAdapter(typeof(int))!;
-        var input = new List<object?> { 1, null, 3 }.ToAsyncEnumerable();
-        var inputPipe = new DataStream<object?>(input);
+        var items = await NodeInputReader.Read<object?>(new DataStream<bool?>(new bool?[] { true, null, false }.ToAsyncEnumerable()), CancellationToken.None)
+            .ToListAsync();
 
-        var resultPipe = adapter(inputPipe, "test-stream");
-        var results = new List<int>();
-
-        await foreach (var item in resultPipe.ToAsyncEnumerable())
-        {
-            results.Add((int)item!);
-        }
-
-        // Assert
-        results.Should().HaveCount(3);
-        results[0].Should().Be(1);
-        results[1].Should().Be(0); // default for int
-        results[2].Should().Be(3);
+        items.Should().Equal(true, null, false);
     }
 
-    [Fact]
-    public async Task BuildOutputAdapter_WithReferenceTypeTypedPipe_YieldsNull()
+    private static async Task<List<T>> RunThroughAggregateAsync<T>(params T[] items)
     {
-        var adapter = NodeInstantiationService.BuildOutputAdapter(typeof(string))!;
-        var input = new List<string?> { "value1", null, "value3" }.ToAsyncEnumerable();
-        var inputPipe = new DataStream<string?>(input);
+        var sink = new CollectingSink<T>();
 
-        var resultPipe = adapter(inputPipe, "test-stream");
-        var results = new List<string?>();
-
-        await foreach (var item in resultPipe.ToAsyncEnumerable())
+        await BehaviorPipeline.RunAsync(b =>
         {
-            results.Add((string?)item);
-        }
+            var source = b.AddSource(() => items, "source");
+            var aggregate = b.AddAggregate<PassThroughAggregate<T>, T, int, T>("aggregate");
+            var k = b.AddSink<CollectingSink<T>, T>("sink");
+            _ = b.AddPreconfiguredNodeInstance(k.Id, sink);
+            _ = b.Connect(source, aggregate).Connect(aggregate, k);
+        });
 
-        // Assert
-        results.Should().HaveCount(3);
-        results[0].Should().Be("value1");
-        results[1].Should().BeNull();
-        results[2].Should().Be("value3");
+        return [.. sink.Items];
     }
 
-    [Fact]
-    public async Task BuildOutputAdapter_WithValueTypeTypedPipe_YieldsDefault()
+    private sealed class PassThroughAggregate<T> : IAggregateNode<T, T>
     {
-        var adapter = NodeInstantiationService.BuildOutputAdapter(typeof(int))!;
-        var input = new List<int?> { 1, null, 3 }.ToAsyncEnumerable();
-        var inputPipe = new DataStream<int?>(input);
+        public IAsyncEnumerable<T> AggregateAsync(IAsyncEnumerable<T> input, PipelineContext context, CancellationToken cancellationToken) => input;
 
-        var resultPipe = adapter(inputPipe, "test-stream");
-        var results = new List<int>();
-
-        await foreach (var item in resultPipe.ToAsyncEnumerable())
-        {
-            results.Add((int)item!);
-        }
-
-        // Assert
-        results.Should().HaveCount(3);
-        results[0].Should().Be(1);
-        results[1].Should().Be(0); // default for int
-        results[2].Should().Be(3);
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    [Fact]
-    public async Task BuildOutputAdapter_WithNonNullableValueTypeTypedPipe_YieldsDefault()
+    private sealed class ConcatenateJoin : IJoinNode<string?, int?, string?>
     {
-        var adapter = NodeInstantiationService.BuildOutputAdapter(typeof(int))!;
-        var input = new List<int?> { 1, null, 3 }.ToAsyncEnumerable();
-        var inputPipe = new DataStream<int?>(input);
-
-        var resultPipe = adapter(inputPipe, "test-stream");
-        var results = new List<int>();
-
-        await foreach (var item in resultPipe.ToAsyncEnumerable())
+        public async IAsyncEnumerable<string?> JoinAsync(IAsyncEnumerable<string?> left, IAsyncEnumerable<int?> right, PipelineContext context,
+            [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            results.Add((int)item!);
+            await foreach (var item in left.WithCancellation(cancellationToken))
+                yield return item;
+
+            await foreach (var item in right.WithCancellation(cancellationToken))
+                yield return item?.ToString();
         }
 
-        // Assert
-        results.Should().HaveCount(3);
-        results[0].Should().Be(1);
-        results[1].Should().Be(0); // default for int
-        results[2].Should().Be(3);
-    }
-
-    [Fact]
-    public async Task BuildOutputAdapter_WithBoolNullItems_YieldsDefaultFalse()
-    {
-        var adapter = NodeInstantiationService.BuildOutputAdapter(typeof(bool))!;
-        var input = new List<object?> { true, null, false }.ToAsyncEnumerable();
-        var inputPipe = new DataStream<object?>(input);
-
-        var resultPipe = adapter(inputPipe, "test-stream");
-        var results = new List<bool>();
-
-        await foreach (var item in resultPipe.ToAsyncEnumerable())
-        {
-            results.Add((bool)item!);
-        }
-
-        // Assert
-        results.Should().HaveCount(3);
-        results[0].Should().BeTrue();
-        results[1].Should().BeFalse(); // default for bool
-        results[2].Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task BuildOutputAdapter_WithBoolTypedPipeNullItems_YieldsDefaultFalse()
-    {
-        var adapter = NodeInstantiationService.BuildOutputAdapter(typeof(bool))!;
-        var input = new List<bool?> { true, null, false }.ToAsyncEnumerable();
-        var inputPipe = new DataStream<bool?>(input);
-
-        var resultPipe = adapter(inputPipe, "test-stream");
-        var results = new List<bool>();
-
-        await foreach (var item in resultPipe.ToAsyncEnumerable())
-        {
-            results.Add((bool)item!);
-        }
-
-        // Assert
-        results.Should().HaveCount(3);
-        results[0].Should().BeTrue();
-        results[1].Should().BeFalse(); // default for bool
-        results[2].Should().BeFalse();
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

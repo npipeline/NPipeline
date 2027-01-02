@@ -4,6 +4,7 @@ using NPipeline.DataFlow;
 using NPipeline.DataFlow.Timestamping;
 using NPipeline.DataFlow.Windowing;
 using NPipeline.Nodes;
+using NPipeline.Pipeline;
 
 namespace NPipeline.Tests.Nodes.Aggregate;
 
@@ -28,9 +29,9 @@ public sealed class AggregateWatermarkTests
 
     private static async Task<List<int>> RunAggregate(SumNode node, params Sale[] items)
     {
-        var output = (IAsyncEnumerable<object?>)(await node.ExecuteAsync(items.Cast<object?>().ToAsyncEnumerable()))!;
+        var output = node.AggregateAsync(items.ToAsyncEnumerable(), PipelineContext.CreateDefault(), CancellationToken.None);
         var list = new List<int>();
-        await foreach (var r in output) list.Add((int)r!);
+        await foreach (var r in output) list.Add(r);
         return list;
     }
 
@@ -68,9 +69,9 @@ public sealed class AggregateWatermarkTests
     {
         var node = new TSumNode();
         TSale[] items = [new("a", 1, T0), new("a", 2, T0.AddMinutes(2)), new("a", 4, T0.AddSeconds(10))];
-        var output = (IAsyncEnumerable<object?>)(await node.ExecuteAsync(items.Cast<object?>().ToAsyncEnumerable()))!;
+        var output = node.AggregateAsync(items.ToAsyncEnumerable(), PipelineContext.CreateDefault(), CancellationToken.None);
         var list = new List<int>();
-        await foreach (var r in output) list.Add((int)r!);
+        await foreach (var r in output) list.Add(r);
         list.Should().Equal(1, 2);
         node.LateItemsDropped.Should().Be(1);
     }
@@ -100,9 +101,9 @@ public sealed class AggregateWatermarkTests
 
     private static async Task<List<int>> RunSliding(SlidingSumNode node, params Sale[] items)
     {
-        var output = (IAsyncEnumerable<object?>)(await node.ExecuteAsync(items.Cast<object?>().ToAsyncEnumerable()))!;
+        var output = node.AggregateAsync(items.ToAsyncEnumerable(), PipelineContext.CreateDefault(), CancellationToken.None);
         var list = new List<int>();
-        await foreach (var r in output) list.Add((int)r!);
+        await foreach (var r in output) list.Add(r);
         return list;
     }
 
@@ -118,7 +119,7 @@ public sealed class AggregateWatermarkTests
             new("a", 2, T0.AddMinutes(2)), // advances the watermark past window [t0, t0+1): closes it
         };
 
-        var output = (IAsyncEnumerable<object?>)(await node.ExecuteAsync(items.Select<TSale, object?>(static i => i).ToAsyncEnumerable()))!;
+        var output = node.AggregateAsync(items.ToAsyncEnumerable(), PipelineContext.CreateDefault(), CancellationToken.None);
         await using var enumerator = output.GetAsyncEnumerator();
 
         (await enumerator.MoveNextAsync()).Should().BeTrue("the first window closes once a later item arrives");
@@ -135,7 +136,7 @@ public sealed class AggregateWatermarkTests
         public override string GetKey(Sale s) => s.Cat;
         public override string? CreateAccumulator() => null;
         public override string? Accumulate(string? a, Sale s) => null;
-        public override string? GetResult(string? accumulator) => accumulator;
+        public override string? GetResult(string key, IWindow window, string? accumulator) => accumulator;
     }
 
     [Fact]
@@ -159,9 +160,9 @@ public sealed class AggregateWatermarkTests
 
     private static async Task<List<string?>> RunNulls(NullAccumulatorNode node, params Sale[] items)
     {
-        var output = (IAsyncEnumerable<object?>)(await node.ExecuteAsync(items.Cast<object?>().ToAsyncEnumerable()))!;
+        var output = node.AggregateAsync(items.ToAsyncEnumerable(), PipelineContext.CreateDefault(), CancellationToken.None);
         var list = new List<string?>();
-        await foreach (var r in output) list.Add((string?)r);
+        await foreach (var r in output) list.Add(r);
         return list;
     }
 
@@ -198,9 +199,9 @@ public sealed class AggregateWatermarkTests
         var input = new[]
         {
             new Sale("a", 1, T0), new Sale("b", 1, T0), new Sale("a", 1, T0.AddMinutes(1)), new Sale("a", 1, T0.AddMinutes(5)),
-        }.Cast<object?>().ToAsyncEnumerable();
+        }.ToAsyncEnumerable();
 
-        var output = (IAsyncEnumerable<object?>)(await node.ExecuteAsync(input))!;
+        var output = node.AggregateAsync(input, PipelineContext.CreateDefault(), CancellationToken.None);
 
         await using (var enumerator = output.GetAsyncEnumerator())
         {
@@ -223,11 +224,11 @@ public sealed class AggregateWatermarkTests
     public async Task Aggregate_SlidingWindowAtMinValue_DoesNotThrow()
     {
         // A default timestamp (an unset field) must not fail the pipeline by computing windows before MinValue.
-        var output = (IAsyncEnumerable<object?>)(await new SlidingCountNode().ExecuteAsync(
-            new object?[] { new Sale("a", 1, DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc)) }.ToAsyncEnumerable()))!;
+        var output = new SlidingCountNode().AggregateAsync(
+            new[] { new Sale("a", 1, DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc)) }.ToAsyncEnumerable(), PipelineContext.CreateDefault(), CancellationToken.None);
 
         var results = new List<int>();
-        await foreach (var r in output) results.Add((int)r!);
+        await foreach (var r in output) results.Add(r);
 
         results.Should().Equal(1);
     }
@@ -239,16 +240,16 @@ public sealed class AggregateWatermarkTests
         // every item, so windows close as the replay passes them instead of all being held until the stream ends.
         var node = new SumNode(s => s.At);
         var input = Enumerable.Range(0, 10_000)
-            .Select(i => (object?)new Sale("a", 1, T0.AddMilliseconds(i * 600)))
+            .Select(i => new Sale("a", 1, T0.AddMilliseconds(i * 600)))
             .ToAsyncEnumerable();
 
-        var output = (IAsyncEnumerable<object?>)(await node.ExecuteAsync(input))!;
+        var output = node.AggregateAsync(input, PipelineContext.CreateDefault(), CancellationToken.None);
         var results = new List<int>();
         var maxActiveMidway = 0;
 
         await foreach (var r in output)
         {
-            results.Add((int)r!);
+            results.Add(r);
 
             if (results.Count < 99)
                 maxActiveMidway = Math.Max(maxActiveMidway, node.GetActiveWindowCount());
@@ -264,23 +265,16 @@ public sealed class AggregateWatermarkTests
         public override int GetKey(T item) => 1;
         public override int CreateAccumulator() => 0;
         public override int Accumulate(int accumulator, T item) => accumulator + 1;
-        public override int GetResult(int accumulator) => accumulator;
+        public override int GetResult(int key, IWindow window, int accumulator) => accumulator;
     }
 
     [Fact]
     public async Task Aggregate_NullItems_AreAggregatedWhenTheInputTypeAllowsThem()
     {
-        object?[] items = ["a", null, "b"];
+        string?[] strings = ["a", null, "b"];
+        int?[] numbers = [1, null, 2];
 
-        var strings = (IAsyncEnumerable<object?>)(await new CountNode<string?>().ExecuteAsync(items.ToAsyncEnumerable()))!;
-        (await strings.ToListAsync()).Should().Equal(3);
-
-        object?[] numbers = [1, null, 2];
-
-        var nullable = (IAsyncEnumerable<object?>)(await new CountNode<int?>().ExecuteAsync(numbers.ToAsyncEnumerable()))!;
-        (await nullable.ToListAsync()).Should().Equal(3);
-
-        var notNullable = (IAsyncEnumerable<object?>)(await new CountNode<int>().ExecuteAsync(numbers.ToAsyncEnumerable()))!;
-        (await notNullable.ToListAsync()).Should().Equal(2);
+        (await new CountNode<string?>().AggregateAsync(strings.ToAsyncEnumerable(), PipelineContext.CreateDefault(), CancellationToken.None).ToListAsync()).Should().Equal(3);
+        (await new CountNode<int?>().AggregateAsync(numbers.ToAsyncEnumerable(), PipelineContext.CreateDefault(), CancellationToken.None).ToListAsync()).Should().Equal(3);
     }
 }

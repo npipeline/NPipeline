@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using NPipeline.Configuration;
 using NPipeline.Execution.Lineage;
 using NPipeline.Nodes;
 using NPipeline.Pipeline;
@@ -39,7 +40,7 @@ public sealed class ParallelExecutionStrategyValueTaskTests
         var context = new PipelineContext();
         List<int> results = [];
 
-        context.NodeEnvironment.NodeExecutionScopeRegistry.SetNodeExecutionAnnotation("transform", new ParallelOptions
+        context.NodeEnvironment.NodeOptions = NodeOptionsCollection.Empty.With("transform", new ParallelOptions
         {
             MaxDegreeOfParallelism = 1,
             MaxQueueLength = 4,
@@ -68,7 +69,7 @@ public sealed class ParallelExecutionStrategyValueTaskTests
         var context = new PipelineContext();
         List<int> results = [];
 
-        context.NodeEnvironment.NodeExecutionScopeRegistry.SetNodeExecutionAnnotation("transform", new ParallelOptions
+        context.NodeEnvironment.NodeOptions = NodeOptionsCollection.Empty.With("transform", new ParallelOptions
         {
             MaxDegreeOfParallelism = 1,
             MaxQueueLength = 4,

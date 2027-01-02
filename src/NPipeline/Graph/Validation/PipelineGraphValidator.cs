@@ -30,7 +30,7 @@ public static class PipelineGraphValidator
         new SelfLoopRule(),
         new DuplicateEdgeRule(),
         new TypeCompatibilityRule(),
-        new ParallelConfigurationRule(),
+        new NodeOptionsRule(),
     ];
 
     /// <summary>
@@ -264,21 +264,38 @@ public static class PipelineGraphValidator
 
             foreach (var join in joins)
             {
-                var upstreamIds = context.Incoming.TryGetValue(join.Id, out var ids) ? ids : [];
-                var upstreamTypes = upstreamIds.Select(id => nodes.TryGetValue(id, out var d) ? d.OutputType : null).ToList();
+                var sides = new List<JoinInputSide?>();
+                var upstreamTypes = new List<Type?>();
 
-                var hasLeft = join.InputType is null || upstreamTypes.Any(t => t is not null && join.InputType.IsAssignableFrom(t));
-                var hasRight = join.SecondInputType is null || upstreamTypes.Any(t => t is not null && join.SecondInputType.IsAssignableFrom(t));
+                foreach (var edge in context.Graph.Edges.Where(e => e.TargetNodeId == join.Id))
+                {
+                    var source = nodes.GetValueOrDefault(edge.SourceNodeId);
+                    var side = JoinEdges.ResolveSide(edge, join, source?.OutputType);
 
-                if (upstreamIds.Count >= 2 && hasLeft && hasRight)
+                    // An edge that fits neither input is a type mismatch, which the type rule reports.
+                    if (side is null && source?.OutputType is { } type && join.InputType?.IsAssignableFrom(type) == true)
+                    {
+                        yield return new ValidationIssue(
+                            ValidationSeverity.Error,
+                            ErrorMessages.JoinInputSideUnknown(source.Name, type, join.Name, join.InputType, join.SecondInputType),
+                            "Structure");
+                    }
+
+                    sides.Add(side);
+                    upstreamTypes.Add(source?.OutputType);
+                }
+
+                var hasLeft = sides.Contains(JoinInputSide.Left);
+                var hasRight = sides.Contains(JoinInputSide.Right);
+
+                if (hasLeft && hasRight)
                     continue;
 
                 var missing = (hasLeft, hasRight) switch
                 {
-                    (false, false) => $"left ({join.InputType!.Name}) and right ({join.SecondInputType!.Name}) inputs",
-                    (false, true) => $"left input ({join.InputType!.Name})",
-                    (true, false) => $"right input ({join.SecondInputType!.Name})",
-                    _ => "second input",
+                    (false, false) => $"left ({join.InputType?.Name}) and right ({join.SecondInputType?.Name}) inputs",
+                    (false, true) => $"left input ({join.InputType?.Name})",
+                    _ => $"right input ({join.SecondInputType?.Name})",
                 };
 
                 var connected = upstreamTypes.Count == 0
@@ -411,7 +428,7 @@ public static class PipelineGraphValidator
             var nodeMap = context.Graph.Nodes.ToDictionary(n => n.Id);
 
             var dupGroups = context.Graph.Edges
-                .GroupBy(e => (e.SourceNodeId, e.TargetNodeId, e.SourceOutputName, e.TargetInputName))
+                .GroupBy(e => (e.SourceNodeId, e.TargetNodeId, e.SourceOutputName, e.TargetInputName, e.JoinSide))
                 .Where(g => g.Count() > 1);
 
             foreach (var g in dupGroups)
@@ -449,18 +466,28 @@ public static class PipelineGraphValidator
                 if (src.OutputType is null || dst.InputType is null)
                     continue; // source may be raw or sink w/out typing
 
-                // A join takes two input types: an upstream must feed one of them. A join without a recorded second
-                // input type (a hand-built graph) is left to the join-inputs rule.
                 if (dst.IsJoin)
                 {
-                    if (dst.SecondInputType is null || dst.InputType.IsAssignableFrom(src.OutputType) ||
-                        dst.SecondInputType.IsAssignableFrom(src.OutputType))
-                        continue;
+                    var side = JoinEdges.ResolveSide(e, dst, src.OutputType);
 
-                    yield return new ValidationIssue(
-                        ValidationSeverity.Error,
-                        $"Type mismatch: {src.Id} ('{src.Name}', {src.NodeType.Name}) outputs {src.OutputType.Name}, which join {dst.Id} ('{dst.Name}') accepts on neither input ({dst.InputType.Name}, {dst.SecondInputType.Name})",
-                        "Types");
+                    var problem = side switch
+                    {
+                        JoinInputSide.Left when !dst.InputType.IsAssignableFrom(src.OutputType) =>
+                            $"not assignable to the left input of join {dst.Id} ('{dst.Name}'), {dst.InputType.Name}",
+                        JoinInputSide.Right when dst.SecondInputType?.IsAssignableFrom(src.OutputType) == false =>
+                            $"not assignable to the right input of join {dst.Id} ('{dst.Name}'), {dst.SecondInputType.Name}",
+                        null when dst.SecondInputType is not null && !dst.InputType.IsAssignableFrom(src.OutputType) =>
+                            $"which join {dst.Id} ('{dst.Name}') accepts on neither input ({dst.InputType.Name}, {dst.SecondInputType.Name})",
+                        _ => null,
+                    };
+
+                    if (problem is not null)
+                    {
+                        yield return new ValidationIssue(
+                            ValidationSeverity.Error,
+                            $"Type mismatch: {src.Id} ('{src.Name}', {src.NodeType.Name}) outputs {src.OutputType.Name}, {problem}",
+                            "Types");
+                    }
 
                     continue;
                 }

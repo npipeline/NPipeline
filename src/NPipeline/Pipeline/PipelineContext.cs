@@ -356,8 +356,8 @@ public sealed class PipelineContext : IAsyncDisposable
     ///     The state manager for this pipeline run, if any.
     /// </summary>
     /// <remarks>
-    ///     Set it here, or supply one for every run of a pipeline with the
-    ///     <c>ExecutionAnnotationKeys.GlobalStateManager</c> builder annotation, which setup applies to this property.
+    ///     Set it here, or supply one for every run of a pipeline with
+    ///     <see cref="PipelineBuilder.SetGlobalStateManager" />, which replaces this property when the run starts.
     /// </remarks>
     public IPipelineStateManager? StateManager { get; set; }
 
@@ -365,9 +365,8 @@ public sealed class PipelineContext : IAsyncDisposable
     ///     The stateful registry for this pipeline run, if any.
     /// </summary>
     /// <remarks>
-    ///     Set it here, or supply one for every run of a pipeline with the
-    ///     <c>ExecutionAnnotationKeys.GlobalStatefulRegistry</c> builder annotation, which setup applies to this
-    ///     property.
+    ///     Set it here, or supply one for every run of a pipeline with
+    ///     <see cref="PipelineBuilder.SetGlobalStatefulRegistry" />, which replaces this property when the run starts.
     /// </remarks>
     public IStatefulRegistry? StatefulRegistry { get; set; }
 

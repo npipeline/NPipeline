@@ -18,9 +18,6 @@ namespace NPipeline.Execution.Services;
 /// </summary>
 public sealed class NodeInstantiationService : INodeInstantiationService
 {
-    private static readonly MethodInfo AdaptOutputPipeGenericMethod = typeof(NodeInstantiationService)
-        .GetMethod(nameof(AdaptOutputPipe), BindingFlags.NonPublic | BindingFlags.Static)!;
-
     private static readonly MethodInfo ExecuteTransformGenericMethod = typeof(NodeInstantiationService)
         .GetMethod(nameof(ExecuteTransform), BindingFlags.NonPublic | BindingFlags.Static)!;
 
@@ -32,8 +29,6 @@ public sealed class NodeInstantiationService : INodeInstantiationService
     private static readonly ConcurrentDictionary<Type, Func<INode, PipelineContext, CancellationToken, Task<IDataStream>>> SourceDelegates = new();
 
     private static readonly ConcurrentDictionary<Type, Func<INode, IDataStream, PipelineContext, CancellationToken, Task>> SinkDelegates = new();
-
-    private static readonly ConcurrentDictionary<Type, Func<IDataStream, string, IDataStream>> OutputAdapters = new();
 
     private static readonly ConcurrentDictionary<(Type In, Type Out, MethodInfo Execute), Func<INode, IExecutionStrategy, IDataStream, PipelineContext, string, CancellationToken, Task<IDataStream>>> StrategyDelegates = new();
 
@@ -133,21 +128,12 @@ public sealed class NodeInstantiationService : INodeInstantiationService
                         def.OutputType,
                         ExecuteTransform: BuildStreamTransformDelegate(def, streamTransformNode)),
 
-                NodeKind.Join when instance is IJoinNode => new NodeExecutionPlan(
-                    def.Id,
-                    def.Kind,
-                    def.InputType,
-                    def.OutputType,
-                    ExecuteJoin: BuildJoinDelegate(def),
-                    AdaptOutput: BuildOutputAdapter(def.OutputType)),
+                NodeKind.Join => new NodeExecutionPlan(def.Id, def.Kind, def.InputType, def.OutputType) { Join = BuildJoinInvoker(def, instance) },
 
-                NodeKind.Aggregate when instance is IAggregateNode => new NodeExecutionPlan(
-                    def.Id,
-                    def.Kind,
-                    def.InputType,
-                    def.OutputType,
-                    ExecuteAggregate: BuildAggregateDelegate(def),
-                    AdaptOutput: BuildOutputAdapter(def.OutputType)),
+                NodeKind.Aggregate => new NodeExecutionPlan(def.Id, def.Kind, def.InputType, def.OutputType)
+                {
+                    Aggregate = BuildAggregateInvoker(def, instance),
+                },
 
                 NodeKind.Sink or NodeKind.CompositeOutput => new NodeExecutionPlan(
                     def.Id,
@@ -391,98 +377,26 @@ public sealed class NodeInstantiationService : INodeInstantiationService
         return lambda.Compile();
     }
 
-    private static Func<INode, IEnumerable<IDataStream>, PipelineContext, CancellationToken, Task<IDataStream>> BuildJoinDelegate(
-        NodeDefinition def)
+    private static JoinInvoker BuildJoinInvoker(NodeDefinition def, INode instance)
     {
-        var streamName = $"JoinResult_{def.Id}";
-        var nodeId = def.Id;
+        var leftType = def.InputType ?? throw new InvalidOperationException($"Missing InputType for join node '{def.Id}'.");
+        var rightType = def.SecondInputType ?? throw new InvalidOperationException($"Missing SecondInputType for join node '{def.Id}'.");
+        var outputType = def.OutputType ?? throw new InvalidOperationException($"Missing OutputType for join node '{def.Id}'.");
+        var invoker = JoinInvoker.For(leftType, rightType, outputType);
 
-        return async (node, inputs, ctx, ct) =>
-        {
-            var joinNode = node as IJoinNode
-                           ?? throw new InvalidOperationException(
-                               $"Join node '{nodeId}' of type '{node.GetType().FullName}' does not implement {nameof(IJoinNode)}.");
-
-            var merged = inputs.First(); // merge already performed upstream
-            var stream = merged.ToAsyncEnumerable(ct);
-            var joined = await joinNode.ExecuteAsync(stream, ctx, ct).ConfigureAwait(false);
-            return new DataStream<object?>(joined, streamName);
-        };
+        return invoker.CanRun(instance)
+            ? invoker
+            : throw new InvalidOperationException(ErrorMessages.NodeDoesNotImplementInterface(def.Id, instance.GetType(), invoker.NodeInterface));
     }
 
-    private static Func<INode, IDataStream, PipelineContext, CancellationToken, Task<IDataStream>> BuildAggregateDelegate(
-        NodeDefinition def)
+    private static AggregateInvoker BuildAggregateInvoker(NodeDefinition def, INode instance)
     {
-        var streamName = $"AggregateResult_{def.Id}";
-        var nodeId = def.Id;
+        var inputType = def.InputType ?? throw new InvalidOperationException($"Missing InputType for aggregate node '{def.Id}'.");
+        var outputType = def.OutputType ?? throw new InvalidOperationException($"Missing OutputType for aggregate node '{def.Id}'.");
+        var invoker = AggregateInvoker.For(inputType, outputType);
 
-        return async (node, input, ctx, ct) =>
-        {
-            var aggregateNode = node as IAggregateNode
-                                ?? throw new InvalidOperationException(
-                                    $"Aggregate node '{nodeId}' of type '{node.GetType().FullName}' does not implement {nameof(IAggregateNode)}.");
-
-            var stream = input.ToAsyncEnumerable(ct);
-            var result = await aggregateNode.ExecuteAsync(stream, ct).ConfigureAwait(false);
-
-            if (result is IAsyncEnumerable<object?> asyncEnum)
-                return new DataStream<object?>(asyncEnum, streamName);
-
-            List<object?> list = result is not null
-                ? [result]
-                : [];
-
-            return new DataStream<object?>(list.ToAsyncEnumerable(), streamName);
-        };
-    }
-
-    internal static Func<IDataStream, string, IDataStream>? BuildOutputAdapter(Type? outputType)
-    {
-        if (outputType is null)
-            return null;
-
-        return CollectibleAwareCache.GetOrAdd(OutputAdapters, outputType, outputType.IsCollectible, static type => CreateAdapter(type));
-    }
-
-    private static Func<IDataStream, string, IDataStream> CreateAdapter(Type outputType)
-    {
-        _ = Interlocked.Increment(ref CompilationCount);
-
-        return AdaptOutputPipeGenericMethod.MakeGenericMethod(outputType).CreateDelegate<Func<IDataStream, string, IDataStream>>();
-    }
-
-    private static DataStream<TOut> AdaptOutputPipe<TOut>(IDataStream untyped, string streamName)
-    {
-        if (untyped is IDataStream<TOut> typedExisting)
-        {
-            if (typedExisting is DataStream<TOut> streaming)
-                return streaming;
-
-            async IAsyncEnumerable<TOut> Passthrough([EnumeratorCancellation] CancellationToken ct = default)
-            {
-                await foreach (var obj in typedExisting.ToAsyncEnumerable(ct).WithCancellation(ct).ConfigureAwait(false))
-                {
-                    yield return obj is TOut t
-                        ? t
-                        : (TOut)obj!;
-                }
-            }
-
-            return new DataStream<TOut>(Passthrough(), streamName);
-        }
-
-        async IAsyncEnumerable<TOut> Cast([EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await foreach (var item in untyped.ToAsyncEnumerable(ct).WithCancellation(ct).ConfigureAwait(false))
-            {
-                yield return item is null
-                    ? default!
-                    : item is TOut t
-                        ? t
-                        : (TOut)item!;
-            }
-        }
-
-        return new DataStream<TOut>(Cast(), streamName);
+        return invoker.CanRun(instance)
+            ? invoker
+            : throw new InvalidOperationException(ErrorMessages.NodeDoesNotImplementInterface(def.Id, instance.GetType(), invoker.NodeInterface));
     }
 }

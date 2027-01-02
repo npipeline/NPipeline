@@ -1,5 +1,4 @@
 using NPipeline.DataFlow.Routing;
-using NPipeline.Execution.Annotations;
 
 namespace NPipeline.Graph.Validation.Rules;
 
@@ -19,14 +18,10 @@ internal sealed class RouteEdgesRule : IGraphRule
     public IEnumerable<ValidationIssue> Evaluate(GraphValidationContext context)
     {
         var graph = context.Graph;
-        var annotations = graph.ExecutionOptions.NodeExecutionAnnotations;
 
         foreach (var route in graph.Nodes.Where(static node => node.Kind == NodeKind.Route))
         {
-            object? annotation = null;
-            _ = annotations?.TryGetValue(ExecutionAnnotationKeys.RouteOptionsForNode(route.Id), out annotation);
-
-            var options = annotation as IRouteOptions;
+            var options = graph.ExecutionOptions.NodeOptions.GetOwn<IRouteOptions>(route.Id);
             var outputs = options?.OutputNames ?? [];
 
             foreach (var edge in graph.Edges.Where(edge => edge.SourceNodeId == route.Id))

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using NPipeline.Configuration;
 using NPipeline.ErrorHandling;
 using NPipeline.Execution;
 using NPipeline.Nodes;
@@ -18,7 +19,17 @@ public sealed class PipelineNodeEnvironmentContext
         new(StringComparer.Ordinal);
 
     /// <summary>
-    ///     Registry for node execution annotations, observability scopes, and runtime annotations.
+    ///     The options set for the pipeline's nodes. A node or an execution strategy reads its own with
+    ///     <see cref="NodeOptionsCollection.Get{TOptions}" />.
+    /// </summary>
+    /// <remarks>
+    ///     A run replaces it with the options its pipeline was built with. Assign it only to run a node or strategy outside a
+    ///     pipeline, such as in a unit test.
+    /// </remarks>
+    public NodeOptionsCollection NodeOptions { get; set; } = NodeOptionsCollection.Empty;
+
+    /// <summary>
+    ///     Registry for observability scopes and runtime annotations.
     /// </summary>
     public NodeExecutionScopeRegistry NodeExecutionScopeRegistry { get; } = new();
 

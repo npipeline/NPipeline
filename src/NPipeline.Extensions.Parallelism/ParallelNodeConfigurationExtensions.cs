@@ -108,7 +108,7 @@ public static class ParallelNodeConfigurationExtensions
             BoundedQueuePolicy.Block,
             outputBufferCapacity);
 
-        builder.SetNodeExecutionOption(handle.Id, options);
+        builder.SetNodeOptions(handle, options);
         builder.WithExecutionStrategy(handle, new BlockingParallelStrategy());
         return handle;
     }
@@ -150,7 +150,7 @@ public static class ParallelNodeConfigurationExtensions
             outputBufferCapacity,
             false);
 
-        builder.SetNodeExecutionOption(handle.Id, options);
+        builder.SetNodeOptions(handle, options);
         builder.WithExecutionStrategy(handle, new BlockingParallelStrategy());
         return handle;
     }
@@ -190,7 +190,7 @@ public static class ParallelNodeConfigurationExtensions
             null,
             false);
 
-        builder.SetNodeExecutionOption(handle.Id, options);
+        builder.SetNodeOptions(handle, options);
         builder.WithExecutionStrategy(handle, new DropOldestParallelStrategy());
         return handle;
     }
@@ -230,7 +230,7 @@ public static class ParallelNodeConfigurationExtensions
             null,
             false);
 
-        builder.SetNodeExecutionOption(handle.Id, options);
+        builder.SetNodeOptions(handle, options);
         builder.WithExecutionStrategy(handle, new DropNewestParallelStrategy());
         return handle;
     }
@@ -261,7 +261,7 @@ public static class ParallelNodeConfigurationExtensions
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(strategy);
 
-        builder.SetNodeExecutionOption(handle.Id, options);
+        builder.SetNodeOptions(handle, options);
         builder.WithExecutionStrategy(handle, strategy);
         return handle;
     }
@@ -301,7 +301,7 @@ public static class ParallelNodeConfigurationExtensions
         ArgumentNullException.ThrowIfNull(builder);
 
         var options = ParallelOptionsPresets.GetForWorkloadType(workloadType);
-        builder.SetNodeExecutionOption(handle.Id, options);
+        builder.SetNodeOptions(handle, options);
         builder.WithExecutionStrategy(handle, new BlockingParallelStrategy());
         return handle;
     }
@@ -348,7 +348,7 @@ public static class ParallelNodeConfigurationExtensions
         configure(parallelBuilder);
         var options = parallelBuilder.Build();
 
-        builder.SetNodeExecutionOption(handle.Id, options);
+        builder.SetNodeOptions(handle, options);
 
         // Use the facade strategy so the configured queue policy (Block/DropOldest/DropNewest) selects
         // the matching concrete strategy at execution time.

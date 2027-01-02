@@ -69,10 +69,7 @@ public sealed class DropOldestParallelStrategy : ParallelExecutionStrategyBase
         var logger = context.Observability.LoggerFactory.CreateLogger(nameof(DropOldestParallelStrategy));
         ParallelExecutionStrategyLogMessages.FinalMaxRetries(logger, nodeId, cachedContext.Resilience.ItemRetry.MaxRetries);
 
-        ParallelOptions? parallelOptions = null;
-
-        if (context.NodeEnvironment.NodeExecutionScopeRegistry.TryGetNodeExecutionAnnotation(nodeId, out var opt) && opt is ParallelOptions po)
-            parallelOptions = po;
+        var parallelOptions = context.NodeEnvironment.NodeOptions.Get<ParallelOptions>(nodeId);
 
         // Input-wait timing is opt-in for parallel execution (channel backpressure dominates the measurement).
         var timedInput = parallelOptions?.EnableInputWaitTiming == true

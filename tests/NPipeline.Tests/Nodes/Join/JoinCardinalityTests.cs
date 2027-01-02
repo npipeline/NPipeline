@@ -286,18 +286,8 @@ public sealed class JoinCardinalityTests
             new Result(null, "Carol"));
     }
 
-    private static async Task<List<Result>> RunAsync<TNode>(TNode node, params object[] items) where TNode : IJoinNode
-    {
-        var output = await node.ExecuteAsync(items.ToAsyncEnumerable(), PipelineContext.CreateDefault());
-        var results = new List<Result>();
-
-        await foreach (var item in output)
-        {
-            results.Add((Result)item!);
-        }
-
-        return results;
-    }
+    private static async Task<List<Result>> RunAsync<TIn1, TIn2>(IJoinNode<TIn1, TIn2, Result> node, params object[] items) =>
+        await node.JoinInOrder(items.ToAsyncEnumerable()).ToListAsync();
 
     private sealed record Customer(int CustomerId, string Name);
 

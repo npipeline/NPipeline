@@ -113,7 +113,7 @@ internal sealed class PerItemRetryExecutor : IPerItemRetryExecutor
                 itemActivity?.RecordException(ex);
                 PerItemRetryExecutorLogMessages.AttemptFailed(CreateLogger(context), ex, nodeId, attempt);
 
-                var policy = ResilienceRuntime.ResolvePolicy(context, nodeId);
+                var policy = context.ExecutionConfiguration.GetResiliencePolicy(nodeId);
 
                 var failure = new ItemFailure<TIn>
                 {

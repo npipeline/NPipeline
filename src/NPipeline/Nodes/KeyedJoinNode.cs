@@ -117,7 +117,7 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
     ///     <see cref="DuplicateKeyPolicy" /> is <see cref="Nodes.DuplicateKeyPolicy.DeadLetter" /> and the context has no
     ///     dead-letter sink (NP0424).
     /// </exception>
-    protected override IAsyncEnumerable<TOut> ExecuteJoinAsync(IAsyncEnumerable<object?> inputStream, PipelineContext context,
+    protected override IAsyncEnumerable<TOut> ExecuteJoinAsync(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input, PipelineContext context,
         CancellationToken cancellationToken)
     {
         // Validated here rather than in the iterators, so a misconfigured join fails before it reads any item.
@@ -126,16 +126,16 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
             if (DuplicateKeyPolicy != DuplicateKeyPolicy.Drop || MaxMatchedKeys is not null)
                 throw new InvalidOperationException(ErrorMessages.JoinOptionsRequireOneToOne(ResolveNodeId(context), DescribeOneToOneOptions()));
 
-            return ExecuteManyToManyAsync(inputStream, cancellationToken);
+            return ExecuteManyToManyAsync(input, cancellationToken);
         }
 
         if (DuplicateKeyPolicy == DuplicateKeyPolicy.DeadLetter && context.DeadLetterSink is null)
             throw DeadLetterSinkNotConfiguredException.ForDuplicateJoinKeys(ResolveNodeId(context));
 
-        return ExecuteOneToOneAsync(inputStream, context, cancellationToken);
+        return ExecuteOneToOneAsync(input, context, cancellationToken);
     }
 
-    private async IAsyncEnumerable<TOut> ExecuteManyToManyAsync(IAsyncEnumerable<object?> inputStream,
+    private async IAsyncEnumerable<TOut> ExecuteManyToManyAsync(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var left = new JoinSide<TKey, TIn1>();
@@ -145,10 +145,13 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
 
         var (getKey1, getKey2) = ResolveKeySelectors();
 
-        await foreach (var item in inputStream.WithCancellation(cancellationToken).ConfigureAwait(false))
+        await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            if (item is TIn1 item1)
+            if (item.Side == JoinInputSide.Left)
             {
+                if (item.Left is not { } item1)
+                    continue;
+
                 var key = getKey1(item1);
 
                 // Null keys never match. An outer join emits the row at once when its side is preserved.
@@ -177,8 +180,11 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
                 else if (!matched && emitUnmatchedLeft)
                     yield return CreateOutputFromLeft(item1);
             }
-            else if (item is TIn2 item2)
+            else
             {
+                if (item.Right is not { } item2)
+                    continue;
+
                 var key = getKey2(item2);
 
                 if (key is null)
@@ -226,7 +232,7 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
         }
     }
 
-    private async IAsyncEnumerable<TOut> ExecuteOneToOneAsync(IAsyncEnumerable<object?> inputStream, PipelineContext context,
+    private async IAsyncEnumerable<TOut> ExecuteOneToOneAsync(IAsyncEnumerable<JoinInput<TIn1, TIn2>> input, PipelineContext context,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var left = new JoinSide<TKey, TIn1>();
@@ -239,10 +245,13 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
 
         var (getKey1, getKey2) = ResolveKeySelectors();
 
-        await foreach (var item in inputStream.WithCancellation(cancellationToken).ConfigureAwait(false))
+        await foreach (var item in input.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            if (item is TIn1 item1)
+            if (item.Side == JoinInputSide.Left)
             {
+                if (item.Left is not { } item1)
+                    continue;
+
                 var key = getKey1(item1);
 
                 if (key is null)
@@ -274,8 +283,11 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
                 else if (emitUnmatchedLeft)
                     yield return CreateOutputFromLeft(item1);
             }
-            else if (item is TIn2 item2)
+            else
             {
+                if (item.Right is not { } item2)
+                    continue;
+
                 var key = getKey2(item2);
 
                 if (key is null)
@@ -325,11 +337,6 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
             }
         }
     }
-
-    /// <summary>
-    ///     Returns the item sent to the dead-letter sink for a duplicate input item.
-    /// </summary>
-    private protected virtual object ToDeadLetterItem(object item) => item;
 
     private string ResolveNodeId(PipelineContext context) =>
         context.NodeEnvironment.TryGetNodeId(this, out var nodeId)
@@ -393,7 +400,7 @@ public abstract class KeyedJoinNode<TKey, TIn1, TIn2, TOut> : BaseJoinNode<TKey,
 
             var error = new DuplicateJoinKeyException(NodeId, key, side);
             var attribution = FailureAttributionResolver.Resolve(error, context, NodeId, 0);
-            var envelope = new DeadLetterEnvelope(node.ToDeadLetterItem(item), error, attribution);
+            var envelope = new DeadLetterEnvelope(item, error, attribution);
 
             // Checked non-null when the join started.
             await context.DeadLetterSink!.HandleAsync(envelope, context, cancellationToken).ConfigureAwait(false);

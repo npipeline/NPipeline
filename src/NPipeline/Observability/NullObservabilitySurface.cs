@@ -18,20 +18,6 @@ public sealed class NullObservabilitySurface : IObservabilitySurface
     public static readonly NullObservabilitySurface Instance = new();
 
     /// <inheritdoc />
-    public IPipelineActivity BeginPipeline<TDefinition>(PipelineContext context) where TDefinition : IPipelineDefinition, new()
-        => NullPipelineActivity.Instance;
-
-    /// <inheritdoc />
-    public Task CompletePipeline<TDefinition>(PipelineContext context, PipelineGraph graph, IPipelineActivity pipelineActivity)
-        where TDefinition : IPipelineDefinition, new()
-        => Task.CompletedTask;
-
-    /// <inheritdoc />
-    public Task FailPipeline<TDefinition>(PipelineContext context, Exception ex, IPipelineActivity pipelineActivity)
-        where TDefinition : IPipelineDefinition, new()
-        => Task.CompletedTask;
-
-    /// <inheritdoc />
     public IPipelineActivity BeginPipeline(Type definitionType, PipelineContext context)
         => NullPipelineActivity.Instance;
 

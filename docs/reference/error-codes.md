@@ -17,6 +17,7 @@ NPipeline error codes follow the pattern `NPxxxx` where the first two digits ind
 | NP0103 | CyclicDependencyDetected | The pipeline graph contains a cycle. NPipeline requires a directed acyclic graph (DAG). The message names the nodes that could not be ordered and traces one cycle through them. |
 | NP0104 | NodeAlreadyAdded | A node with this ID has already been added to the builder. Use a unique ID. |
 | NP0105 | NodeNameNotUnique | A node with this name already exists. Choose a different name. |
+| NP0106 | PipelineValidationFailed | `PipelineValidationException`: the graph failed validation. `Result` lists every issue. |
 
 ## NP02xx - Type System Errors
 
@@ -50,6 +51,8 @@ NPipeline error codes follow the pattern `NPxxxx` where the first two digits ind
 | NP0308 | FailedToExtractItemsFromInMemoryDataStream | Could not extract items from an InMemoryDataStream. Internal framework error. |
 | NP0310 | *Retired* | No longer used. It belonged to `CircuitBreakerTrippedException`, which was never thrown and has been removed. An open breaker raises `CircuitBreakerOpenException`. |
 | NP0311 | RetryLimitExhausted | `RetryExhaustedException`: an item, a node retry, or a node restart ran out of attempts. `AttemptCount` is the number of attempts, and the inner exception is the last failure. |
+| NP0312 | CircuitBreakerOpen | `CircuitBreakerOpenException`: the node's circuit breaker refused an attempt because the breaker is open. |
+| NP0313 | BranchHandlerFailed | `BranchHandlerException`: a branch handler threw. `BranchIndex` and `FailedBranchIndexes` say which. |
 
 ## NP04xx - Configuration and Setup Errors
 
@@ -63,7 +66,7 @@ NPipeline error codes follow the pattern `NPxxxx` where the first two digits ind
 | NP0406 | PreConfiguredInstanceNodeNotFound | The node for the pre-configured instance was not found in the builder. |
 | NP0407 | MergeStrategyNotSupported | The specified merge strategy is not supported. |
 | NP0408 | NodeActivationFailed | Could not instantiate the node type. Check constructors and DI registrations. |
-| NP0411 | JoinNodeRequiresTwoKeySelectorAttributes | Join nodes require exactly two `[KeySelector]` attribute declarations. |
+| NP0411 | JoinNodeRequiresTwoKeySelectorAttributes | A keyed join must declare a key for each input. Add a `[KeySelector]` for each input type. If both inputs have the same type, one attribute that names the type serves both; for two different keys, use `[KeySelector(JoinInputSide.Left, ...)]` and `[KeySelector(JoinInputSide.Right, ...)]`. |
 | NP0412 | UnbatchingNodeNotSupported | UnbatchingNode cannot be executed directly; use the unbatching execution strategy. |
 | NP0413 | BatchingNodeNotSupported | BatchingNode doesn't support per-item transformation; use the batching execution strategy. |
 | NP0414 | CustomMergeNodeMissingInterface | The custom merge node is missing the required interface implementation. |
@@ -82,6 +85,8 @@ NPipeline error codes follow the pattern `NPxxxx` where the first two digits ind
 | NP0427 | JoinOptionsRequireOneToOne | A keyed join sets `DuplicateKeyPolicy` or `MaxMatchedKeys`, which apply only to one-to-one joins, while `Cardinality` is `ManyToMany`. Set `Cardinality = JoinCardinality.OneToOne`, or remove the options. |
 | NP0428 | RouteEdgeHasNoRule | An edge leaves a route node, but no route rule can send an item to it, usually because it was added with `Connect`. Use `ConnectWhen` or `ConnectOtherwise`. To send the target every item, connect it to the node before the route. |
 | NP0429 | ContextAlreadyUsed | A pipeline was run with a `PipelineContext` that an earlier run already used. A context holds the state of one run, so create a new one for each run. |
+| NP0430 | JoinInputSideUnknown | An edge leads to a join whose two inputs both accept the source's output type, and the edge doesn't name the input it feeds. The builder's typed `Connect` methods always name it, so this comes from a graph that was put together by hand. Connect the source to `join.Left` or `join.Right`, or set `Edge.JoinSide`. |
+| NP0431 | NodeInterfaceMissing | A join or aggregate runs an instance that doesn't implement the interface for the types the node was added with, such as `IJoinNode<Order, Payment, PaidOrder>`. Implement the interface, or correct the types in `AddJoin` or `AddAggregate`. |
 
 ## NP05xx - Resource Management Errors
 
@@ -91,6 +96,12 @@ NPipeline error codes follow the pattern `NPxxxx` where the first two digits ind
 | NP0502 | DeadLetterQueueCapacityExceeded | `BoundedInMemoryDeadLetterSink` is full, and it throws `InvalidOperationException` instead of growing. Raise its capacity, or use a sink that writes somewhere durable. |
 | NP0503 | *Retired* | Belonged to the node restart materialization buffer, which the replay window replaced. `NodeRestart.MaxReplayWindow` applies backpressure instead of failing. Not reused. |
 | NP0504 | BatchSizeMustBeGreaterThanZero | Batch size must be a positive integer. |
+
+## NP08xx - AI Extension Errors
+
+| Code | Name | Description |
+|------|------|-------------|
+| NP0801 | AIInvocationFailed | An exception derived from `AIInvocationException`, such as `ChatTransformException` or `JevApiException`: a call to an AI provider failed, or its response couldn't be used. |
 
 ## Next Steps
 

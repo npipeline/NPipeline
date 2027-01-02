@@ -1,3 +1,4 @@
+using NPipeline.Configuration;
 using NPipeline.Graph;
 using NPipeline.Nodes;
 using NPipeline.Reliability;
@@ -21,9 +22,14 @@ internal sealed class BuilderNodeState
     public Dictionary<string, INode> PreconfiguredNodeInstances { get; } = new();
 
     /// <summary>
-    ///     Dictionary of execution annotations for nodes keyed by node ID.
+    ///     The nodes' options and the pipeline's defaults for them.
     /// </summary>
-    public Dictionary<string, object> ExecutionAnnotations { get; } = new();
+    public NodeOptionsCollection.Builder Options { get; } = new();
+
+    /// <summary>
+    ///     Dictionary of resilience policies that decide for one node, keyed by node ID.
+    /// </summary>
+    public Dictionary<string, IResiliencePolicy> ResiliencePolicies { get; } = new();
 
     /// <summary>
     ///     Per-node resilience configuration keyed by node ID. Each function derives the node's options from the
@@ -38,7 +44,8 @@ internal sealed class BuilderNodeState
     {
         Nodes.Clear();
         PreconfiguredNodeInstances.Clear();
-        ExecutionAnnotations.Clear();
+        Options.Clear();
+        ResiliencePolicies.Clear();
         ResilienceOverrides.Clear();
     }
 }

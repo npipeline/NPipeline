@@ -17,7 +17,7 @@ The sample simulates a business intelligence scenario where:
 ### Self-Join Functionality
 
 - **AddSelfJoin Extension Method**: Convenient API for joining a data stream with itself
-- **Type-Safe Wrapper Types**: Internal `LeftWrapper<T>` and `RightWrapper<T>` handle the "type erasure" issue in join nodes
+- **Typed Left and Right Inputs**: The join knows each item by the input it arrives on, so both inputs can have the same type
 - **Same-Type Joins**: Joining data of the same type (SalesData) based on different criteria
 - **Flexible Join Strategies**: Inner, LeftOuter, RightOuter, and FullOuter join types
 
@@ -76,9 +76,8 @@ The self-join operation works as follows:
     - Current year data (left side of join)
     - Previous year data (right side of join)
 
-2. **Type Wrapping**: Internally, items are wrapped to distinguish left and right inputs:
-    - `LeftWrapper<SalesData>` for current year data
-    - `RightWrapper<SalesData>` for previous year data
+2. **Left and Right Inputs**: The first source connects to the join's left input, and the second source to its right input. The join reads each input
+   separately, so no wrapper types are needed
 
 3. **Key Extraction**: The join key (ProductId) is extracted from both inputs
 
@@ -122,15 +121,14 @@ The self-join operation works as follows:
 
 ```csharp
 // Compare 2024 sales with 2023 sales
-var selfJoin = builder.AddSelfJoin<
-    SalesData,
-    SalesData,
-    int,
-    YearOverYearComparison
->(
+var selfJoin = builder.AddSelfJoin(
+    sales2024,
+    sales2023,
     "self-join",
-    JoinType.LeftOuter,
-    (left, right) => new YearOverYearComparison(left, right)
+    (current, previous) => new YearOverYearComparison(current, previous),
+    sales => sales.ProductId,
+    joinType: JoinType.LeftOuter,
+    leftFallback: current => new YearOverYearComparison(current, null)
 );
 ```
 
@@ -138,15 +136,12 @@ var selfJoin = builder.AddSelfJoin<
 
 ```csharp
 // Compare prices between two catalog versions
-var priceComparison = builder.AddSelfJoin<
-    ProductPrice,
-    ProductPrice,
-    string,
-    PriceChange
->(
+var priceComparison = builder.AddSelfJoin(
+    currentCatalog,
+    previousCatalog,
     "price-comparison",
-    JoinType.Inner,
-    (current, previous) => new PriceChange(current, previous)
+    (current, previous) => new PriceChange(current, previous),
+    price => price.Sku
 );
 ```
 
@@ -154,15 +149,15 @@ var priceComparison = builder.AddSelfJoin<
 
 ```csharp
 // Correlate events from two system logs
-var eventCorrelation = builder.AddSelfJoin<
-    SystemEvent,
-    SystemEvent,
-    string,
-    CorrelatedEvent
->(
+var eventCorrelation = builder.AddSelfJoin(
+    systemAEvents,
+    systemBEvents,
     "event-correlation",
-    JoinType.FullOuter,
-    (systemA, systemB) => new CorrelatedEvent(systemA, systemB)
+    (systemA, systemB) => new CorrelatedEvent(systemA, systemB),
+    e => e.CorrelationId,
+    joinType: JoinType.FullOuter,
+    leftFallback: systemA => new CorrelatedEvent(systemA, null),
+    rightFallback: systemB => new CorrelatedEvent(null, systemB)
 );
 ```
 
@@ -170,15 +165,12 @@ var eventCorrelation = builder.AddSelfJoin<
 
 ```csharp
 // Match orders from different sales channels
-var orderMatching = builder.AddSelfJoin<
-    Order,
-    Order,
-    string,
-    MatchedOrder
->(
+var orderMatching = builder.AddSelfJoin(
+    onlineOrders,
+    retailOrders,
     "order-matching",
-    JoinType.Inner,
-    (online, retail) => new MatchedOrder(online, retail)
+    (online, retail) => new MatchedOrder(online, retail),
+    order => order.OrderNumber
 );
 ```
 
@@ -305,15 +297,14 @@ Output: Category: Clothing - Products: 5, Growing: 2 (40.0%), Declining: 2, New:
 
 ```csharp
 // Custom self-join for comparing inventory levels
-var inventoryComparison = builder.AddSelfJoin<
-    InventorySnapshot,
-    InventorySnapshot,
-    int,
-    InventoryChange
->(
+var inventoryComparison = builder.AddSelfJoin(
+    currentSnapshot,
+    previousSnapshot,
     "inventory-comparison",
-    JoinType.LeftOuter,
-    (current, previous) => new InventoryChange(current, previous)
+    (current, previous) => new InventoryChange(current, previous),
+    snapshot => snapshot.ProductId,
+    joinType: JoinType.LeftOuter,
+    leftFallback: current => new InventoryChange(current, null)
 );
 ```
 
@@ -321,15 +312,12 @@ var inventoryComparison = builder.AddSelfJoin<
 
 ```csharp
 // Self-join with composite key (ProductId + Location)
-var locationComparison = builder.AddSelfJoin<
-    LocationSales,
-    LocationSales,
-    (int, string),
-    LocationComparison
->(
+var locationComparison = builder.AddSelfJoin(
+    currentSales,
+    previousSales,
     "location-comparison",
-    JoinType.Inner,
-    (current, previous) => new LocationComparison(current, previous)
+    (current, previous) => new LocationComparison(current, previous),
+    sales => (sales.ProductId, sales.Location)
 );
 ```
 
@@ -338,12 +326,17 @@ var locationComparison = builder.AddSelfJoin<
 ```csharp
 public class CustomGrowthAggregator : AggregateNode<YearOverYearComparison, string, CustomGrowthMetric>
 {
-    protected override string GetKey(YearOverYearComparison item) => item.CurrentYearSales.Category;
+    public CustomGrowthAggregator()
+        : base(new AggregateNodeConfiguration<YearOverYearComparison>(WindowAssigner.Tumbling(TimeSpan.FromMinutes(5))))
+    {
+    }
 
-    protected override CustomGrowthMetric CreateAccumulator(string key) =>
-        new(key, 0, 0m, 0m, 0);
+    public override string GetKey(YearOverYearComparison item) => item.CurrentYearSales.Category;
 
-    protected override CustomGrowthMetric Accumulate(CustomGrowthMetric accumulator, YearOverYearComparison item)
+    public override CustomGrowthMetric CreateAccumulator() =>
+        new(0, 0m, 0m, 0m);
+
+    public override CustomGrowthMetric Accumulate(CustomGrowthMetric accumulator, YearOverYearComparison item)
     {
         var totalRevenue = accumulator.TotalRevenue + item.CurrentYearSales.Revenue;
         var totalGrowth = accumulator.TotalGrowth + (item.RevenueGrowthPercent ?? 0m);
@@ -401,8 +394,8 @@ public class CustomGrowthAggregator : AggregateNode<YearOverYearComparison, stri
 - **Data Quality**: Unexpected null values or missing matches
     - Solution: Implement proper null handling, validate input data
 
-- **Type Erasure**: Confusion about left vs right inputs
-    - Solution: Understand the internal wrapper types, use clear variable names
+- **Swapped Sides**: Confusion about left vs right inputs
+    - Solution: The first source is the left input and the second is the right. Name the output factory's parameters after them
 
 ### Debugging Tips
 
@@ -421,8 +414,7 @@ public class CustomGrowthAggregator : AggregateNode<YearOverYearComparison, stri
 ## Summary
 
 This sample demonstrates the power and flexibility of NPipeline's self-join functionality through a practical year-over-year sales analysis scenario. The
-`AddSelfJoin` extension method provides a clean, type-safe API for joining a data stream with itself, solving the "type erasure" issue that would otherwise
-complicate such operations.
+`AddSelfJoin` extension method provides a clean, type-safe API for joining a data stream with itself, without a join class or wrapper types.
 
 Key takeaways:
 

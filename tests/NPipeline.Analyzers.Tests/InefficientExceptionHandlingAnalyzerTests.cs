@@ -285,16 +285,16 @@ public sealed class InefficientExceptionHandlingAnalyzerTests
         var code = """
                    using NPipeline.Nodes;
 
-                   public class TestAggregateNode : IAggregateNode<int>
+                   public class TestAggregateNode : IAggregateNode<int, int>
                    {
-                       public async Task<IDataStream<int>> ExecuteAsync(
-                           IDataStream<int> input, 
-                           PipelineContext context, 
+                       public IAsyncEnumerable<int> AggregateAsync(
+                           IAsyncEnumerable<int> input,
+                           PipelineContext context,
                            CancellationToken cancellationToken)
                        {
                            try
                            {
-                               return await AggregateAsync(input);
+                               return SumAsync(input);
                            }
                            // NP9104: Exception handling in aggregate node
                            catch (Exception ex)

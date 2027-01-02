@@ -109,6 +109,32 @@ public sealed class BranchErrorHandlingTests
         sink.Items.Should().Equal(1, 2);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellingTheRun_CancelsTheTokenOfAHandler(bool several)
+    {
+        using var cts = new CancellationTokenSource();
+        var sink = new CollectingSink<int>();
+
+        async Task Handler(int item, CancellationToken ct)
+        {
+            await cts.CancelAsync();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        }
+
+        var run = BehaviorPipeline.RunAsync(b =>
+        {
+            var s = b.AddSource<int>(() => [1, 2], "source");
+            var branch = several ? b.AddBranch<int>([Handler, Handler], "branch") : b.AddBranch<int>(Handler, "branch");
+            var k = b.AddSink<CollectingSink<int>, int>("sink");
+            _ = b.AddPreconfiguredNodeInstance(k.Id, sink).Connect(s, branch).Connect(branch, k);
+        }, cancellationToken: cts.Token);
+
+        await run.Invoking(r => r.WaitAsync(TimeSpan.FromSeconds(10))).Should().ThrowAsync<OperationCanceledException>();
+        sink.Items.Should().BeEmpty();
+    }
+
     private static Task Count(int[] calls, int handler, int failures) =>
         ++calls[handler] <= failures ? throw new TimeoutException($"handler {handler}") : Task.CompletedTask;
 

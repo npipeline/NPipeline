@@ -14,38 +14,16 @@ namespace NPipeline.Tests.Nodes.Join;
 public sealed class KeyedJoinNodeTests
 {
     [Fact]
-    public void Constructing_JoinWithSameInputTypesTwice_Throws()
+    public async Task AJoinOfAnInterfaceAndItsImplementation_PairsAcrossInputsOnly()
     {
-        // C41: two identical input types cannot be told apart at run time, so every item would be
-        // routed to the left input and the join would silently emit nothing.
-        var act = () => new SameTypeJoin();
+        // Every right item is also an IEvent, so the join must go by the input an item came from, not by its type.
+        var results = await new InterfaceJoin().JoinAsync(
+            new IEvent[] { new LeftEvent(1), new RightEvent(2) }.ToAsyncEnumerable(),
+            new[] { new RightEvent(1), new RightEvent(2), new RightEvent(3) }.ToAsyncEnumerable(),
+            PipelineContext.CreateDefault(),
+            CancellationToken.None).ToListAsync();
 
-        act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*cannot be told apart*");
-    }
-
-    [Fact]
-    public void Constructing_JoinWithAssignableInputTypes_Throws()
-    {
-        var act = () => new InterfaceJoin();
-
-        act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*cannot be told apart*");
-    }
-
-    [Fact]
-    public void Constructing_JoinWithDistinctInputTypes_Succeeds()
-    {
-        var act = () => new UserEnrichmentNode();
-
-        act.Should().NotThrow();
-    }
-
-    [KeySelector(typeof(Order), nameof(Order.Id))]
-    [KeySelector(typeof(Order), nameof(Order.Id))]
-    private sealed class SameTypeJoin() : KeyedJoinNode<int, Order, Order, (int Left, int Right)>
-    {
-        public override (int Left, int Right) CreateOutput(Order item1, Order item2) => (item1.Id, item2.Id);
+        results.Should().BeEquivalentTo([(1, 1), (2, 2)]);
     }
 
     private interface IEvent

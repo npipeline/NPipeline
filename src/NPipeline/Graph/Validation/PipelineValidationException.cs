@@ -53,4 +53,7 @@ public sealed class PipelineValidationException : PipelineException
     ///     Gets the validation result containing all issues that caused the exception.
     /// </summary>
     public PipelineValidationResult Result { get; }
+
+    /// <inheritdoc />
+    public override string ErrorCode => ErrorCodes.PipelineValidationFailed;
 }

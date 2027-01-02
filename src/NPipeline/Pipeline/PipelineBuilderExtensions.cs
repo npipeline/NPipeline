@@ -54,54 +54,113 @@ public static class PipelineBuilderExtensions
     }
 
     /// <summary>
-    ///     Adds a branch node to the pipeline, which fans out data to multiple downstream pathways for parallel processing.
-    ///     This allows data to be sent to multiple destinations simultaneously without affecting the main data flow.
+    ///     Adds a branch node to the pipeline, which runs a side-effect handler for each item and then passes the item on.
     ///     For sink-specific monitoring, use <see cref="AddTap{T}(PipelineBuilder, ISinkNode{T}, string?)" /> instead.
     /// </summary>
     /// <typeparam name="T">The type of data being processed.</typeparam>
     /// <param name="builder">The pipeline builder.</param>
-    /// <param name="outputHandler">An async function that processes the data item.</param>
+    /// <param name="outputHandler">An async function that processes the item. It can't be cancelled; for a handler that can take a while, accept a <see cref="CancellationToken" /> as well.</param>
     /// <param name="name">An optional descriptive name for the node. If null, a default name is used.</param>
     /// <param name="errorHandlingMode">What happens to an item when a handler throws.</param>
     /// <returns>A handle to the newly added branch node.</returns>
-    public static TransformNodeHandle<T, T> AddBranch<T>(this PipelineBuilder builder, Func<T, Task> outputHandler, string? name = null,
+    public static TransformNodeHandle<T, T> AddBranch<T>(
+        this PipelineBuilder builder,
+        Func<T, Task> outputHandler,
+        string? name = null,
         BranchErrorHandlingMode errorHandlingMode = BranchErrorHandlingMode.RouteToErrorHandler)
     {
         ArgumentNullException.ThrowIfNull(outputHandler);
 
-        var handle = builder.AddTransformWithKind<BranchNode<T>, T, T>(NodeKind.Branch, name ?? "Tee");
         var node = new BranchNode<T> { ErrorHandlingMode = errorHandlingMode };
-        builder.RegisterBuilderDisposable(node);
         node.AddOutput(outputHandler);
-        _ = builder.AddPreconfiguredNodeInstance(handle.Id, node);
-        return handle;
+
+        return AddBranchNode(builder, node, name);
     }
 
     /// <summary>
-    ///     Adds a branch node to the pipeline, which fans out data to multiple downstream pathways for parallel processing.
-    ///     This allows data to be sent to multiple destinations simultaneously without affecting the main data flow.
+    ///     Adds a branch node to the pipeline, which runs a side-effect handler for each item and then passes the item on.
     ///     For sink-specific monitoring, use <see cref="AddTap{T}(PipelineBuilder, ISinkNode{T}, string?)" /> instead.
     /// </summary>
     /// <typeparam name="T">The type of data being processed.</typeparam>
     /// <param name="builder">The pipeline builder.</param>
-    /// <param name="outputHandlers">A collection of async functions that process the data item.</param>
+    /// <param name="outputHandler">An async function that processes the item. Its token is cancelled when the run is stopping.</param>
     /// <param name="name">An optional descriptive name for the node. If null, a default name is used.</param>
     /// <param name="errorHandlingMode">What happens to an item when a handler throws.</param>
     /// <returns>A handle to the newly added branch node.</returns>
-    public static TransformNodeHandle<T, T> AddBranch<T>(this PipelineBuilder builder, IEnumerable<Func<T, Task>> outputHandlers, string? name = null,
+    public static TransformNodeHandle<T, T> AddBranch<T>(
+        this PipelineBuilder builder,
+        Func<T, CancellationToken, Task> outputHandler,
+        string? name = null,
+        BranchErrorHandlingMode errorHandlingMode = BranchErrorHandlingMode.RouteToErrorHandler)
+    {
+        ArgumentNullException.ThrowIfNull(outputHandler);
+
+        var node = new BranchNode<T> { ErrorHandlingMode = errorHandlingMode };
+        node.AddOutput(outputHandler);
+
+        return AddBranchNode(builder, node, name);
+    }
+
+    /// <summary>
+    ///     Adds a branch node to the pipeline, which runs several side-effect handlers in parallel for each item and then passes the item on.
+    ///     For sink-specific monitoring, use <see cref="AddTap{T}(PipelineBuilder, ISinkNode{T}, string?)" /> instead.
+    /// </summary>
+    /// <typeparam name="T">The type of data being processed.</typeparam>
+    /// <param name="builder">The pipeline builder.</param>
+    /// <param name="outputHandlers">Async functions that process the item.</param>
+    /// <param name="name">An optional descriptive name for the node. If null, a default name is used.</param>
+    /// <param name="errorHandlingMode">What happens to an item when a handler throws.</param>
+    /// <returns>A handle to the newly added branch node.</returns>
+    public static TransformNodeHandle<T, T> AddBranch<T>(
+        this PipelineBuilder builder,
+        IEnumerable<Func<T, Task>> outputHandlers,
+        string? name = null,
         BranchErrorHandlingMode errorHandlingMode = BranchErrorHandlingMode.RouteToErrorHandler)
     {
         ArgumentNullException.ThrowIfNull(outputHandlers);
 
-        var handle = builder.AddTransformWithKind<BranchNode<T>, T, T>(NodeKind.Branch, name ?? "Tee");
         var node = new BranchNode<T> { ErrorHandlingMode = errorHandlingMode };
-        builder.RegisterBuilderDisposable(node);
 
         foreach (var handler in outputHandlers)
         {
             node.AddOutput(handler);
         }
 
+        return AddBranchNode(builder, node, name);
+    }
+
+    /// <summary>
+    ///     Adds a branch node to the pipeline, which runs several side-effect handlers in parallel for each item and then passes the item on.
+    ///     For sink-specific monitoring, use <see cref="AddTap{T}(PipelineBuilder, ISinkNode{T}, string?)" /> instead.
+    /// </summary>
+    /// <typeparam name="T">The type of data being processed.</typeparam>
+    /// <param name="builder">The pipeline builder.</param>
+    /// <param name="outputHandlers">Async functions that process the item. Their token is cancelled when the run is stopping.</param>
+    /// <param name="name">An optional descriptive name for the node. If null, a default name is used.</param>
+    /// <param name="errorHandlingMode">What happens to an item when a handler throws.</param>
+    /// <returns>A handle to the newly added branch node.</returns>
+    public static TransformNodeHandle<T, T> AddBranch<T>(
+        this PipelineBuilder builder,
+        IEnumerable<Func<T, CancellationToken, Task>> outputHandlers,
+        string? name = null,
+        BranchErrorHandlingMode errorHandlingMode = BranchErrorHandlingMode.RouteToErrorHandler)
+    {
+        ArgumentNullException.ThrowIfNull(outputHandlers);
+
+        var node = new BranchNode<T> { ErrorHandlingMode = errorHandlingMode };
+
+        foreach (var handler in outputHandlers)
+        {
+            node.AddOutput(handler);
+        }
+
+        return AddBranchNode(builder, node, name);
+    }
+
+    private static TransformNodeHandle<T, T> AddBranchNode<T>(PipelineBuilder builder, BranchNode<T> node, string? name)
+    {
+        var handle = builder.AddTransformWithKind<BranchNode<T>, T, T>(NodeKind.Branch, name ?? "Tee");
+        builder.RegisterBuilderDisposable(node);
         _ = builder.AddPreconfiguredNodeInstance(handle.Id, node);
         return handle;
     }

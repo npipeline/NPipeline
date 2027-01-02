@@ -48,7 +48,7 @@ public sealed class DataStreamWrapperService
         // Precomputed once per graph shape; this used to scan the whole edge array per node.
         var outgoingEdges = GraphTopology.For(graph).OutgoingFrom(nodeId);
         var branchCount = outgoingEdges.Length;
-        var routeOptions = GetRouteOptions(graph, nodeId);
+        var routeOptions = graph.ExecutionOptions.NodeOptions.GetOwn<IRouteOptions>(nodeId);
         var isRouteNode = graph.NodeDefinitionMap.TryGetValue(nodeId, out var nodeDef) && nodeDef.Kind == NodeKind.Route;
         var useConditionalRouting = isRouteNode && routeOptions is not null;
         var dataType = pipe.GetDataType();
@@ -85,11 +85,6 @@ public sealed class DataStreamWrapperService
 
         return wrapper.WrapMulticast(pipe, counter, branchCount, capacity, metrics, outgoingEdges, logger, onFailure);
     }
-
-    private static object? GetRouteOptions(PipelineGraph graph, string nodeId) =>
-        graph.ExecutionOptions.NodeExecutionAnnotations?.TryGetValue(ExecutionAnnotationKeys.RouteOptionsForNode(nodeId), out var routeOptions) == true
-            ? routeOptions
-            : null;
 
     // Internal wrapper abstraction avoids per-call reflection.
     private interface IOptimizedWrapper

@@ -76,9 +76,6 @@ public sealed class SequentialExecutionStrategy : IResumableExecutionStrategy, I
         // Create cached execution context once per node (optimization: reduces per-item dictionary lookups)
         var cached = CachedNodeExecutionContext.Create(context, nodeId);
 
-        // Create immutability guard (DEBUG-only validation, zero overhead in RELEASE)
-        var immutabilityGuard = PipelineContextImmutabilityGuard.Create(context, cached);
-
         // Use Task.FromResult for already-completed synchronous result
         return Task.FromResult<IDataStream<TOut>>(new DataStream<TOut>(Iterate(cancellationToken)));
 
@@ -191,9 +188,6 @@ public sealed class SequentialExecutionStrategy : IResumableExecutionStrategy, I
                 // or dead-lettered item has no output and is delivered at once.
                 checkpoint?.Advance(inputIndex + 1);
             }
-
-            // Validate context immutability after processing all items (DEBUG-only, zero overhead in RELEASE)
-            immutabilityGuard.Validate(context);
         }
     }
 }

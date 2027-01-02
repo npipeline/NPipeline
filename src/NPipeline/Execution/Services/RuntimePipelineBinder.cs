@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using NPipeline.Configuration;
 using NPipeline.DataFlow.Routing;
 using NPipeline.ErrorHandling;
-using NPipeline.Execution.Annotations;
 using NPipeline.Graph;
 using NPipeline.Lineage;
 using NPipeline.Observability.Logging;
@@ -24,33 +23,32 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
                                                                         ?? throw new InvalidOperationException(
                                                                             $"Method '{nameof(AdaptLineageRouteOptionsGeneric)}' not found.");
 
-    private static readonly ConditionalWeakTable<ExecutionOptionsConfiguration, NormalizedAnnotationCache>
-        NormalizedAnnotations = new();
+    private static readonly ConditionalWeakTable<ExecutionOptionsConfiguration, NormalizedOptionsCache> NormalizedOptions = new();
 
-    private sealed class NormalizedAnnotationCache
+    private sealed class NormalizedOptionsCache
     {
         private readonly object _lock = new();
-        private NormalizedAnnotationEntry? _entry;
+        private NormalizedOptionsEntry? _entry;
 
-        public ImmutableDictionary<string, object> GetOrAdd(PipelineGraph graph, bool lineageEnabled)
+        public ExecutionOptionsConfiguration GetOrAdd(PipelineGraph graph, bool lineageEnabled)
         {
             lock (_lock)
             {
                 // ImmutableArray equality compares the backing array, so a graph copied with new nodes misses the cache.
                 if (_entry is { } existing && existing.LineageEnabled == lineageEnabled && existing.Nodes == graph.Nodes)
-                    return existing.Annotations;
+                    return existing.Options;
 
-                var annotations = ComputeNormalizedAnnotations(graph, lineageEnabled);
-                _entry = new NormalizedAnnotationEntry(lineageEnabled, graph.Nodes, annotations);
-                return annotations;
+                var options = ComputeNormalizedOptions(graph, lineageEnabled);
+                _entry = new NormalizedOptionsEntry(lineageEnabled, graph.Nodes, options);
+                return options;
             }
         }
     }
 
-    private sealed record NormalizedAnnotationEntry(
+    private sealed record NormalizedOptionsEntry(
         bool LineageEnabled,
         ImmutableArray<NodeDefinition> Nodes,
-        ImmutableDictionary<string, object> Annotations);
+        ExecutionOptionsConfiguration Options);
 
     /// <summary>
     ///     Shared singleton instance for the stateless runtime binder.
@@ -91,7 +89,7 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
     {
         var overriddenGraph = ApplyRuntimeItemLevelLineageOverride(graph, context);
         overriddenGraph = ApplyRuntimeLineageOptionsOverride(overriddenGraph, context);
-        overriddenGraph = NormalizeRuntimeExecutionAnnotations(overriddenGraph);
+        overriddenGraph = NormalizeExecutionOptions(overriddenGraph);
 
         var deadLetterSink = ResolveDeadLetterSink(overriddenGraph, context, runOwned);
 
@@ -231,45 +229,30 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
         };
     }
 
-    private static PipelineGraph NormalizeRuntimeExecutionAnnotations(PipelineGraph graph)
-    {
-        return graph with
-        {
-            ExecutionOptions = graph.ExecutionOptions with
-            {
-                NodeExecutionAnnotations = GetNormalizedAnnotations(graph),
-            },
-        };
-    }
-
-    // The normalised annotations depend only on the annotations bag, the node definitions and the lineage flag, all of
+    // The normalised options depend only on the configured options, the node definitions and the lineage flag, all of
     // which are fixed for a cached graph. Recomputing builds a generic lineage type per node on every run, so the
     // result is memoised against the configuration instance and reused while the nodes and the lineage flag match.
-    private static ImmutableDictionary<string, object> GetNormalizedAnnotations(PipelineGraph graph) =>
-        NormalizedAnnotations.GetOrCreateValue(graph.ExecutionOptions).GetOrAdd(graph, graph.Lineage.ItemLevelLineageEnabled);
+    private static PipelineGraph NormalizeExecutionOptions(PipelineGraph graph) =>
+        graph with
+        {
+            ExecutionOptions = NormalizedOptions.GetOrCreateValue(graph.ExecutionOptions).GetOrAdd(graph, graph.Lineage.ItemLevelLineageEnabled),
+        };
 
-    private static ImmutableDictionary<string, object> ComputeNormalizedAnnotations(PipelineGraph graph, bool lineageEnabled)
+    private static ExecutionOptionsConfiguration ComputeNormalizedOptions(PipelineGraph graph, bool lineageEnabled)
     {
-        var normalizedAnnotations =
-            (graph.ExecutionOptions.NodeExecutionAnnotations ?? ImmutableDictionary<string, object>.Empty).ToBuilder();
+        var contracts = new Dictionary<string, RuntimeNodeStreamContract>(graph.Nodes.Length, StringComparer.Ordinal);
+        var nodeOptions = graph.ExecutionOptions.NodeOptions;
 
         foreach (var nodeDef in graph.Nodes)
         {
             var contract = BuildRuntimeStreamContract(nodeDef, lineageEnabled);
-            normalizedAnnotations[ExecutionAnnotationKeys.RuntimeStreamContractForNode(nodeDef.Id)] = contract;
+            contracts[nodeDef.Id] = contract;
 
-            if (nodeDef.Kind != NodeKind.Route)
-                continue;
-
-            var routeKey = ExecutionAnnotationKeys.RouteOptionsForNode(nodeDef.Id);
-
-            if (!normalizedAnnotations.TryGetValue(routeKey, out var routeOptions) || routeOptions is null)
-                continue;
-
-            normalizedAnnotations[routeKey] = NormalizeRouteOptions(nodeDef, contract, routeOptions);
+            if (nodeDef.Kind == NodeKind.Route && nodeOptions.GetOwn<IRouteOptions>(nodeDef.Id) is { } routeOptions)
+                nodeOptions = nodeOptions.Replace(nodeDef.Id, routeOptions, NormalizeRouteOptions(nodeDef, contract, routeOptions));
         }
 
-        return normalizedAnnotations.ToImmutable();
+        return graph.ExecutionOptions with { NodeOptions = nodeOptions, StreamContracts = contracts };
     }
 
     private static RuntimeNodeStreamContract BuildRuntimeStreamContract(NodeDefinition nodeDef, bool lineageEnabled)
@@ -309,7 +292,7 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
             : payloadType;
     }
 
-    private static object NormalizeRouteOptions(NodeDefinition nodeDef, RuntimeNodeStreamContract contract, object routeOptions)
+    private static IRouteOptions NormalizeRouteOptions(NodeDefinition nodeDef, RuntimeNodeStreamContract contract, IRouteOptions routeOptions)
     {
         var expectedItemType = contract.EffectiveOutputItemType
                                ?? throw new InvalidOperationException(ErrorMessages.RouteNodeMissingOutputType(nodeDef.Id));
@@ -353,13 +336,13 @@ public sealed class RuntimePipelineBinder : IRuntimePipelineBinder
             $"but got '{TypeNameFormatter.GetAssemblyQualifiedName(actualRouteOptionsType)}'.");
     }
 
-    private static object AdaptLineageRouteOptions(Type payloadType, object routeOptions)
+    private static IRouteOptions AdaptLineageRouteOptions(Type payloadType, IRouteOptions routeOptions)
     {
         var genericMethod = AdaptLineageRouteOptionsMethod.MakeGenericMethod(payloadType);
-        return genericMethod.Invoke(null, [routeOptions])!;
+        return (IRouteOptions)genericMethod.Invoke(null, [routeOptions])!;
     }
 
-    private static object AdaptLineageRouteOptionsGeneric<TPayload>(object routeOptions)
+    private static IRouteOptions AdaptLineageRouteOptionsGeneric<TPayload>(IRouteOptions routeOptions)
     {
         var payloadRouteOptions = (RouteOptions<TPayload>)routeOptions;
 

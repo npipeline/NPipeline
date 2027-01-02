@@ -11,11 +11,11 @@ public static class TimestampUtils
 {
     /// <summary>
     ///     Extracts a timestamp from a data item using the provided extractor function.
-    ///     If the item implements <see cref="ITimestamped" />, the extractor is not used.
+    ///     The extractor is used when there is one, even if the item implements <see cref="ITimestamped" />.
     /// </summary>
     /// <typeparam name="T">The type of the data item.</typeparam>
     /// <param name="item">The data item to extract the timestamp from.</param>
-    /// <param name="extractor">An optional extractor function for items that don't implement <see cref="ITimestamped" />.</param>
+    /// <param name="extractor">An optional extractor. Overrides <see cref="ITimestamped.Timestamp" />.</param>
     /// <returns>The extracted timestamp.</returns>
     /// <exception cref="InvalidOperationException">
     ///     Thrown when the item doesn't implement <see cref="ITimestamped" /> and no extractor was provided.
@@ -23,11 +23,11 @@ public static class TimestampUtils
     /// </exception>
     public static DateTimeOffset ExtractTimestamp<T>(T item, TimestampExtractor<T>? extractor = null)
     {
-        if (item is ITimestamped timestamped)
-            return timestamped.Timestamp;
-
         if (extractor is not null)
             return extractor(item);
+
+        if (item is ITimestamped timestamped)
+            return timestamped.Timestamp;
 
         throw new InvalidOperationException(
             $"Cannot extract timestamp from item of type '{typeof(T).Name}'. " +
@@ -36,22 +36,16 @@ public static class TimestampUtils
 
     /// <summary>
     ///     Attempts to extract a timestamp from a data item using the provided extractor function.
-    ///     If the item implements <see cref="ITimestamped" />, the extractor is not used.
+    ///     The extractor is used when there is one, even if the item implements <see cref="ITimestamped" />.
     /// </summary>
     /// <typeparam name="T">The type of the data item.</typeparam>
     /// <param name="item">The data item to extract the timestamp from.</param>
     /// <param name="timestamp">The extracted timestamp, if successful.</param>
-    /// <param name="extractor">An optional extractor function for items that don't implement <see cref="ITimestamped" />.</param>
+    /// <param name="extractor">An optional extractor. Overrides <see cref="ITimestamped.Timestamp" />.</param>
     /// <returns><c>true</c> if the timestamp was successfully extracted; otherwise, <c>false</c>.</returns>
     public static bool TryExtractTimestamp<T>(T item, [NotNullWhen(true)] out DateTimeOffset? timestamp, TimestampExtractor<T>? extractor = null)
     {
         timestamp = null;
-
-        if (item is ITimestamped timestamped)
-        {
-            timestamp = timestamped.Timestamp;
-            return true;
-        }
 
         if (extractor is not null)
         {
@@ -59,21 +53,27 @@ public static class TimestampUtils
             return true;
         }
 
+        if (item is ITimestamped timestamped)
+        {
+            timestamp = timestamped.Timestamp;
+            return true;
+        }
+
         return false;
     }
 
     /// <summary>
-    ///     Resolves an item's event time: <see cref="ITimestamped.Timestamp" />, else the extractor, else arrival time.
+    ///     Resolves an item's event time: the extractor, else <see cref="ITimestamped.Timestamp" />, else arrival time.
     ///     Unlike <see cref="ExtractTimestamp{T}(T, TimestampExtractor{T})" />, this never throws for items that are not
     ///     <see cref="ITimestamped" />.
     /// </summary>
     /// <typeparam name="T">The type of the data item.</typeparam>
     /// <param name="item">The data item to resolve the event time for.</param>
-    /// <param name="extractor">An optional extractor function for items that don't implement <see cref="ITimestamped" />.</param>
+    /// <param name="extractor">An optional extractor. Overrides <see cref="ITimestamped.Timestamp" />.</param>
     /// <returns>The resolved event time, or arrival time when neither source is available.</returns>
     internal static DateTimeOffset ResolveEventTime<T>(T item, TimestampExtractor<T>? extractor) =>
-        item is ITimestamped t ? t.Timestamp
-        : extractor is not null ? extractor(item)
+        extractor is not null ? extractor(item)
+        : item is ITimestamped t ? t.Timestamp
         : DateTimeOffset.UtcNow;
 
     /// <summary>

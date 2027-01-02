@@ -165,17 +165,17 @@ public sealed class AnonymousObjectAllocationAnalyzerTests
         var code = """
                    using NPipeline.Nodes;
 
-                   public class TestAggregateNode : IAggregateNode<int>
+                   public class TestAggregateNode : IAggregateNode<int, int>
                    {
-                       public async Task<IDataStream<int>> ExecuteAsync(
-                           IDataStream<int> input, 
-                           PipelineContext context, 
+                       public async IAsyncEnumerable<int> AggregateAsync(
+                           IAsyncEnumerable<int> input,
+                           PipelineContext context,
                            CancellationToken cancellationToken)
                        {
                            var items = new List<int>();
                            // NP9105: Anonymous object in aggregate node
                            var aggregated = items.Select(x => new { Value = x, Category = x > 0 ? "Positive" : "Negative" }).ToList();
-                           return new InMemoryDataStream<int>(aggregated.Select(a => a.Value));
+                           yield return aggregated.Count;
                        }
                    }
                    """;

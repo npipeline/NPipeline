@@ -1,4 +1,5 @@
 using NPipeline.Configuration;
+using NPipeline.DataFlow.Windowing;
 
 namespace NPipeline.Nodes;
 
@@ -56,10 +57,12 @@ public abstract class AggregateNode<TIn, TKey, TResult> : AdvancedAggregateNode<
     }
 
     /// <summary>
-    ///     Produces the final result from the accumulator.
-    ///     In the simplified node, the accumulator IS the result, so this returns it as-is.
+    ///     Returns the accumulator, which is the result. To build the result from the key or the window, derive from
+    ///     <see cref="AdvancedAggregateNode{TIn, TKey, TAccumulate, TResult}" />.
     /// </summary>
+    /// <param name="key">The key of the group.</param>
+    /// <param name="window">The window the items fell in.</param>
     /// <param name="accumulator">The final accumulator value.</param>
-    /// <returns>The accumulator (which is the final result).</returns>
-    public sealed override TResult GetResult(TResult accumulator) => accumulator;
+    /// <returns>The accumulator.</returns>
+    public sealed override TResult GetResult(TKey key, IWindow window, TResult accumulator) => accumulator;
 }
