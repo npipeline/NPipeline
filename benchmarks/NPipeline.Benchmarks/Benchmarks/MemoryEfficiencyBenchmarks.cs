@@ -214,7 +214,7 @@ public class MemoryEfficiencyBenchmarks
         public void Define(PipelineBuilder b, PipelineContext c)
         {
             var src = b.AddSource<DataGeneratorSource, ComplexDataItem>("src");
-            var agg = b.AddAggregate<TumblingWindowAggregate, ComplexDataItem, ProcessedItem, ProcessedItem, ProcessedItem>("agg");
+            var agg = b.AddAggregate<TumblingWindowAggregate, ComplexDataItem, ProcessedItem>("agg");
             var sink = b.AddSink<BlackHoleSink<ProcessedItem>, ProcessedItem>("sink");
 
             _ = b.Connect(src, agg);
@@ -227,7 +227,7 @@ public class MemoryEfficiencyBenchmarks
         public void Define(PipelineBuilder b, PipelineContext c)
         {
             var src = b.AddSource<DataGeneratorSource, ComplexDataItem>("src");
-            var agg = b.AddAggregate<SlidingWindowAggregate, ComplexDataItem, ProcessedItem, ProcessedItem, ProcessedItem>("agg");
+            var agg = b.AddAggregate<SlidingWindowAggregate, ComplexDataItem, ProcessedItem>("agg");
             var sink = b.AddSink<BlackHoleSink<ProcessedItem>, ProcessedItem>("sink");
 
             _ = b.Connect(src, agg);

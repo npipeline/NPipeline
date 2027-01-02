@@ -179,7 +179,7 @@ public sealed class GroupingBuilder<T>
                 : null);
 
         var nodeName = name ?? $"aggregate_{windowSize.TotalSeconds}s";
-        var handle = _builder.AddAggregate<LambdaAggregateNode<T, TKey, TResult>, T, TKey, TResult>(nodeName);
+        var handle = _builder.AddAggregate<LambdaAggregateNode<T, TKey, TResult>, T, TResult>(nodeName);
 
         var node = new LambdaAggregateNode<T, TKey, TResult>(config, keySelector, initialValue, accumulator);
         _builder.RegisterBuilderDisposable(node);
@@ -271,7 +271,7 @@ public sealed class GroupingBuilder<T>
                 : null);
 
         var nodeName = name ?? $"sliding_{windowSize.TotalSeconds}s_by_{slideInterval.TotalSeconds}s";
-        var handle = _builder.AddAggregate<LambdaAggregateNode<T, TKey, TResult>, T, TKey, TResult>(nodeName);
+        var handle = _builder.AddAggregate<LambdaAggregateNode<T, TKey, TResult>, T, TResult>(nodeName);
 
         var node = new LambdaAggregateNode<T, TKey, TResult>(config, keySelector, initialValue, accumulator);
         _builder.RegisterBuilderDisposable(node);

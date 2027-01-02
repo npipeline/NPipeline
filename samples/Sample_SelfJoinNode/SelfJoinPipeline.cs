@@ -88,7 +88,7 @@ public class SelfJoinPipeline : IPipelineDefinition
         );
 
         // Add aggregation node for category summaries
-        var categoryAggregator = builder.AddAggregate<CategoryAggregator, YearOverYearComparison, string, CategorySummary>("category-aggregator");
+        var categoryAggregator = builder.AddAggregate<CategoryAggregator, YearOverYearComparison, CategorySummary>("category-aggregator");
 
         // Add sink nodes for output
         var comparisonSink = builder.AddSink<ConsoleSink<YearOverYearComparison>, YearOverYearComparison>("comparison-sink");

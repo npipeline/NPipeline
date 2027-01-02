@@ -52,12 +52,7 @@ public sealed class RetryExhaustedAttributionTests
         string nodeId,
         Exception failure)
     {
-        var nodeDef = new NodeDefinition(
-            new NodeIdentity(nodeId, nodeId),
-            new NodeTypeSystem(typeof(FailingNode), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(),
-            new NodeMergeConfig(),
-            new NodeLineageConfig());
+        var nodeDef = new NodeDefinition(nodeId, nodeId, typeof(FailingNode), NodeKind.Source, null, typeof(object));
 
         var graph = PipelineGraphBuilder.Create()
             .WithNodes(ImmutableList.Create(nodeDef))

@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Reflection;
@@ -36,25 +35,13 @@ public sealed class LineageService : ILineage
 
     private static readonly ConcurrentDictionary<Type, Func<IDataStream, string, Guid, string?, LineageOptions?, IDataStream>> WrapSourceDelegates = new();
 
-    private static readonly ConcurrentDictionary<Type, Func<object, string, Guid, string?, LineageOptions?, LineageOutcomeReason, CancellationToken, object>>
-        WrapJoinOutputsDelegates = new();
-
     private static readonly ConcurrentDictionary<Type, Func<object, IAsyncEnumerable<object?>, string, Guid, string?, LineageOptions?,
         LineageOutcomeReason, Type?, CancellationToken, object>> WrapNodeOutputsFromInputDelegates = new();
 
-    private static readonly ConcurrentDictionary<Type, Func<IEnumerable, object>> EnumerableToAsyncDelegates = new();
     private static readonly ConcurrentDictionary<Type, ILineageMapper> MapperInstances = new();
 
     /// <inheritdoc />
     public bool SupportsItemLevelLineage => true;
-
-    /// <inheritdoc />
-    public LineageAdapterDelegate? BuildLineageAdapter<TIn, TOut>(Type? lineageMapperType)
-        => AdapterBuilder.BuildLineageAdapter<TIn, TOut>(lineageMapperType);
-
-    /// <inheritdoc />
-    public SinkLineageUnwrapDelegate? BuildSinkLineageUnwrapDelegate<TIn>()
-        => AdapterBuilder.BuildSinkLineageUnwrapDelegate<TIn>();
 
     /// <inheritdoc />
     public LineageAdapterDelegate? BuildLineageAdapter(Type? inType, Type? outType, Type? lineageMapperType)
@@ -119,54 +106,6 @@ public sealed class LineageService : ILineage
     }
 
     /// <inheritdoc />
-    public async IAsyncEnumerable<object> UnwrapLineageStream(IAsyncEnumerable<object?> source, [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        await foreach (var item in source.WithCancellation(ct).ConfigureAwait(false))
-        {
-            if (item is null)
-            {
-                yield return null!;
-
-                continue;
-            }
-
-            yield return UnwrapIfLineage(item);
-        }
-    }
-
-    /// <inheritdoc />
-    public IDataStream WrapNodeOutput(IDataStream output, string currentNodeId, Guid pipelineId, string? pipelineName, LineageOptions? options,
-        LineageOutcomeReason outcome, CancellationToken ct = default)
-    {
-        var outType = output.GetDataType();
-
-        if (output is IForwardOnlyDataStream)
-        {
-            var wrapDel = CollectibleAwareCache.GetOrAdd(WrapJoinOutputsDelegates, outType, outType.IsCollectible, static t => BuildWrapJoinOutputsDelegate(t));
-
-            var rawAsync = output.ToAsyncEnumerable(ct);
-
-            var castMethod =
-                typeof(LineageService).GetMethod(nameof(CastAsyncEnumerable), BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(outType);
-
-            var typedAsync = castMethod.Invoke(null, [rawAsync])!;
-            var wrappedStream = wrapDel(typedAsync, currentNodeId, pipelineId, pipelineName, options, outcome, ct);
-            var lineagePipeType = typeof(DataStream<>).MakeGenericType(typeof(LineagePacket<>).MakeGenericType(outType));
-            return (IDataStream)Activator.CreateInstance(lineagePipeType, wrappedStream, $"LineageWrapped_{currentNodeId}")!;
-        }
-
-        var enumerableData = ExtractDataFromPipe(output);
-
-        var toAsyncDel = CollectibleAwareCache.GetOrAdd(EnumerableToAsyncDelegates, outType, outType.IsCollectible, static t => BuildEnumerableToAsyncDelegate(t));
-        var asyncEnumerable = toAsyncDel(enumerableData);
-
-        var wrapDelegate = CollectibleAwareCache.GetOrAdd(WrapJoinOutputsDelegates, outType, outType.IsCollectible, static t => BuildWrapJoinOutputsDelegate(t));
-        var wrappedAsync = wrapDelegate(asyncEnumerable, currentNodeId, pipelineId, pipelineName, options, outcome, ct);
-        var pipeType = typeof(DataStream<>).MakeGenericType(typeof(LineagePacket<>).MakeGenericType(outType));
-        return (IDataStream)Activator.CreateInstance(pipeType, wrappedAsync, $"LineageWrapped_{currentNodeId}")!;
-    }
-
-    /// <inheritdoc />
     public IDataStream WrapNodeOutputFromInputLineage(
         IDataStream output,
         IAsyncEnumerable<object?> inputLineageContext,
@@ -186,27 +125,6 @@ public sealed class LineageService : ILineage
         var lineagePipeType = typeof(DataStream<>).MakeGenericType(typeof(LineagePacket<>).MakeGenericType(outType));
         return (IDataStream)Activator.CreateInstance(lineagePipeType, wrappedStream, $"LineageMapped_{currentNodeId}")!;
     }
-
-    private static IAsyncEnumerable<T> CastAsyncEnumerable<T>(IAsyncEnumerable<object?> source)
-    {
-        return CastImpl();
-
-        async IAsyncEnumerable<T> CastImpl([EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await foreach (var obj in source.WithCancellation(ct).ConfigureAwait(false))
-            {
-                if (obj is T t)
-                    yield return t;
-                else
-                    yield return (T)obj!;
-            }
-        }
-    }
-
-    private static object UnwrapIfLineage(object item) =>
-        item is ILineageEnvelope env
-            ? env.Data!
-            : item;
 
     private static TDelegate CreateGenericDelegate<TDelegate>(string methodName, Type dataType)
         where TDelegate : Delegate =>
@@ -241,15 +159,6 @@ public sealed class LineageService : ILineage
     }
 
     private static bool ShouldCollect(Guid correlationId, LineageOptions? options) => LineageSampling.IsSampled(correlationId, options);
-
-    private static Func<object, string, Guid, string?, LineageOptions?, LineageOutcomeReason, CancellationToken, object> BuildWrapJoinOutputsDelegate(
-        Type outType) =>
-        CreateGenericDelegate<Func<object, string, Guid, string?, LineageOptions?, LineageOutcomeReason, CancellationToken, object>>(
-            nameof(WrapUntypedJoinOutputs), outType);
-
-    private static object WrapUntypedJoinOutputs<T>(object output, string nodeId, Guid pipelineId, string? pipelineName, LineageOptions? options,
-        LineageOutcomeReason outcome, CancellationToken ct) =>
-        WrapJoinOutputsGeneric((IAsyncEnumerable<T>)output, nodeId, pipelineId, pipelineName, options, outcome, ct);
 
     private static Func<object, IAsyncEnumerable<object?>, string, Guid, string?, LineageOptions?, LineageOutcomeReason, Type?, CancellationToken, object>
         BuildWrapNodeOutputFromInputDelegate(Type outType) =>
@@ -714,115 +623,7 @@ public sealed class LineageService : ILineage
         return CollectibleAwareCache.GetOrAdd(MapperInstances, mapperType, mapperType.IsCollectible, static t => (ILineageMapper)Activator.CreateInstance(t)!);
     }
 
-    private static async IAsyncEnumerable<LineagePacket<T>> WrapJoinOutputsGeneric<T>(
-        IAsyncEnumerable<T> output,
-        string currentNodeId,
-        Guid pipelineId,
-        string? pipelineName,
-        LineageOptions? options,
-        LineageOutcomeReason outcome,
-        [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        await foreach (var item in output.WithCancellation(ct).ConfigureAwait(false))
-        {
-            var correlationId = Guid.NewGuid();
-            var collect = ShouldCollect(correlationId, options);
-            var traversalPath = ImmutableArray.Create(QualifyNodeId(currentNodeId, pipelineId));
-            var lineageRecords = ImmutableArray<LineageRecord>.Empty;
-
-            if (collect)
-            {
-                var cap = options != null && options.MaxHopRecordsPerItem > 0
-                    ? options.MaxHopRecordsPerItem
-                    : int.MaxValue;
-
-                if (cap > 0)
-                {
-                    var seed = new LineageRecord(
-                        correlationId,
-                        currentNodeId,
-                        pipelineId,
-                        outcome,
-                        false,
-                        traversalPath,
-                        pipelineName,
-                        DateTimeOffset.UtcNow,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        ObservedCardinality.Unknown,
-                        null,
-                        SnapshotValue(item, options),
-                        options?.RedactData == true
-                            ? null
-                            : item).Normalize();
-
-                    lineageRecords = lineageRecords.Add(seed);
-                }
-            }
-
-            yield return new LineagePacket<T>(item!, correlationId, traversalPath)
-            {
-                Collect = collect,
-                LineageRecords = lineageRecords,
-            };
-        }
-    }
-
     private static object? SnapshotValue(object? value, LineageOptions? options) => LineageMappingStrategyBase.SnapshotValue(value, options);
-
-    private static IEnumerable ExtractDataFromPipe(IDataStream pipe)
-    {
-        return pipe switch
-        {
-            var listPipe when listPipe.GetType().IsGenericType &&
-                              listPipe.GetType().GetGenericTypeDefinition() == typeof(InMemoryDataStream<>) =>
-                listPipe.GetType().GetProperty("Items")?.GetValue(listPipe) as IEnumerable ??
-                throw new InvalidOperationException("Failed to extract Items from InMemoryDataStream"),
-
-            _ => MaterializePipeData(pipe),
-        };
-    }
-
-    private static List<object?> MaterializePipeData(IDataStream pipe)
-    {
-        var asyncEnum = pipe.ToAsyncEnumerable(CancellationToken.None);
-        var list = new List<object?>();
-
-        var task = Task.Run(async () =>
-        {
-            await foreach (var item in asyncEnum.WithCancellation(CancellationToken.None).ConfigureAwait(false))
-            {
-                list.Add(item);
-            }
-        });
-
-        task.GetAwaiter().GetResult();
-
-        return list;
-    }
-
-    private static Func<IEnumerable, object> BuildEnumerableToAsyncDelegate(Type t) =>
-        CreateGenericDelegate<Func<IEnumerable, object>>(nameof(UntypedEnumerableToAsync), t);
-
-    private static object UntypedEnumerableToAsync<T>(IEnumerable source) => EnumerableToAsync<T>(source);
-
-    private static async IAsyncEnumerable<T> EnumerableToAsync<T>(
-        IEnumerable source,
-        [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        foreach (var item in source)
-        {
-            ct.ThrowIfCancellationRequested();
-
-            if (item is T t)
-                yield return t;
-        }
-
-        await Task.CompletedTask.ConfigureAwait(false);
-    }
 
     private sealed record InputLineageEntry(
         object? Data,

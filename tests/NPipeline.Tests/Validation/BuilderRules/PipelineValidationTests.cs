@@ -169,7 +169,7 @@ public sealed class PipelineValidationTests
     public void JoinUpstreamOfNeitherInputType_Should_FailTypeCompatibility()
     {
         // Built by hand: the typed builder cannot connect a mismatched upstream to a join at all.
-        var join = new NodeDefinition("join", "join", typeof(TestJoinNode), NodeKind.Join, typeof(Left), typeof(int), IsJoin: true,
+        var join = new NodeDefinition("join", "join", typeof(TestJoinNode), NodeKind.Join, typeof(Left), typeof(int),
             SecondInputType: typeof(Right));
 
         var graph = PipelineGraphBuilder.Create()
@@ -269,7 +269,7 @@ public sealed class PipelineValidationTests
     {
         var leftSource = new NodeDefinition("left", "left", typeof(StreamingSource<Left>), NodeKind.Source, null, typeof(Left));
         var rightSource = new NodeDefinition("right", "right", typeof(StreamingSource<Right>), NodeKind.Source, null, typeof(Right));
-        var join = new NodeDefinition("join", "join", typeof(TestJoinNode), NodeKind.Join, typeof(Left), typeof(int), IsJoin: true, SecondInputType: typeof(Right));
+        var join = new NodeDefinition("join", "join", typeof(TestJoinNode), NodeKind.Join, typeof(Left), typeof(int), SecondInputType: typeof(Right));
         var sink = new NodeDefinition("sink", "sink", typeof(CollectingSink<int>), NodeKind.Sink, typeof(int));
 
         // The validator reads the join's input types from Nodes, not from a separately supplied definition map.

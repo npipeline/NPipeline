@@ -80,13 +80,13 @@ public sealed record NodeDefinition(
     TransformCardinality? DeclaredCardinality = null,
     MergeType? MergeStrategy = null,
     bool HasCustomMerge = false,
-    bool IsJoin = false,
     CustomMergeDelegate? CustomMerge = null,
     LineageAdapterDelegate? LineageAdapter = null,
     Type? LineageMapperType = null,
     SinkLineageUnwrapDelegate? SinkLineageUnwrap = null,
     Type? ChildDefinitionType = null,
-    ImmutableDictionary<string, object>? Metadata = null)
+    ImmutableDictionary<string, object>? Metadata = null,
+    Type? SecondInputType = null)
 ```
 
 Key properties for instantiation:

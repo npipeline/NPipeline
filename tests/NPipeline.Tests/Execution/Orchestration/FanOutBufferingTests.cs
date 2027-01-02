@@ -203,14 +203,14 @@ public sealed class FanOutBufferingTests
         ["aggregate that returns one value"] = b =>
         {
             var s = AddSource(b, "s");
-            var sum = b.AddAggregate<SumNode, int, int, int>("sum");
+            var sum = b.AddAggregate<SumNode, int, int>("sum");
             _ = b.Connect(s, sum).Connect(sum, AddSink(b, "total", new CountingSink())).Connect(s, AddSink(b, "k", new CountingSink()));
         },
 
         ["streaming aggregate beside a sink"] = b =>
         {
             var s = AddSource(b, "s");
-            var count = b.AddAggregate<StreamingCountNode, int, int, int>("count");
+            var count = b.AddAggregate<StreamingCountNode, int, int>("count");
             _ = b.Connect(s, count).Connect(count, AddSink(b, "counts", new CountingSink())).Connect(s, AddSink(b, "k", new CountingSink()));
         },
 

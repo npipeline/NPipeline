@@ -59,7 +59,7 @@ public sealed class PipelineBuilderCharacterizationTests
         var s2 = b.AddSource<InMemorySourceNode<long>, long>("s2");
         var t = b.AddTransform<PassthroughTransform, int, int>("t");
         var j = b.AddJoin<TestJoinNode, int, long, int>("j");
-        var a = b.AddAggregate<IdentityAggregate, int, int, int, int>("a");
+        var a = b.AddAggregate<IdentityAggregate, int, int>("a");
         var k = b.AddSink<InMemorySinkNode<int>, int>("k");
         var jk = b.AddSink<InMemorySinkNode<int>, int>("jk");
 

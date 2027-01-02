@@ -85,12 +85,7 @@ public static class PipelineRunnerTestHelpers
     public static class NodeDefinitionFactory
     {
         public static NodeDefinition CreateSourceNodeDefinition(string id, Type nodeType) =>
-            new(
-                new NodeIdentity(id, id),
-                new NodeTypeSystem(nodeType, NodeKind.Source, null, typeof(object)),
-                new NodeExecutionConfig(),
-                new NodeMergeConfig(),
-                new NodeLineageConfig());
+            new(id, id, nodeType, NodeKind.Source, null, typeof(object));
 
         public static NodeDefinition CreateSourceNodeDefinition(string id) => CreateSourceNodeDefinition(id, typeof(FailingNode));
     }

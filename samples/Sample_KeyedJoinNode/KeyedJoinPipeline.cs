@@ -72,10 +72,10 @@ public class KeyedJoinPipeline : IPipelineDefinition
 
         // Add aggregation nodes for business intelligence
         var salesByTierAggregation =
-            builder.AddAggregate<SalesByCustomerTierAggregator, EnrichedOrder, string, SalesByCustomerTier>("sales-by-tier-aggregation");
+            builder.AddAggregate<SalesByCustomerTierAggregator, EnrichedOrder, SalesByCustomerTier>("sales-by-tier-aggregation");
 
         var salesByCategoryAggregation =
-            builder.AddAggregate<SalesByCategoryAggregator, EnrichedOrder, string, SalesByCategory>("sales-by-category-aggregation");
+            builder.AddAggregate<SalesByCategoryAggregator, EnrichedOrder, SalesByCategory>("sales-by-category-aggregation");
 
         // Add sink nodes for different output views
         var joinSink = builder.AddSink<ConsoleSink<OrderCustomerJoin>, OrderCustomerJoin>("join-sink");

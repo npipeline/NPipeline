@@ -167,7 +167,7 @@ public class CollectibleAssemblyUnloadTests
 
                 case "aggregate":
                 {
-                    var aggregate = builder.AddAggregate<ItemAggregate, Item, int, Item>("aggregate");
+                    var aggregate = builder.AddAggregate<ItemAggregate, Item, Item>("aggregate");
                     _ = builder.Connect(source, aggregate).Connect(aggregate, Sink("sink"));
                     break;
                 }

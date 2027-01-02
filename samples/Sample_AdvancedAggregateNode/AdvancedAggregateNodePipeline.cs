@@ -51,15 +51,15 @@ public class AdvancedAggregateNodePipeline : IPipelineDefinition
         );
 
         // Add AdvancedAggregateNode implementations for different risk calculations
-        var volatilityCalculator = builder.AddAggregate<VolatilityCalculator, ValidatedTrade, string, VolatilityResult>(
+        var volatilityCalculator = builder.AddAggregate<VolatilityCalculator, ValidatedTrade, VolatilityResult>(
             "volatility-calculator"
         );
 
-        var valueAtRiskCalculator = builder.AddAggregate<ValueAtRiskCalculator, ValidatedTrade, string, ValueAtRiskResult>(
+        var valueAtRiskCalculator = builder.AddAggregate<ValueAtRiskCalculator, ValidatedTrade, ValueAtRiskResult>(
             "value-at-risk-calculator"
         );
 
-        var portfolioAnalyticsCalculator = builder.AddAggregate<PortfolioAnalyticsCalculator, ValidatedTrade, string, PortfolioAnalyticsResult>(
+        var portfolioAnalyticsCalculator = builder.AddAggregate<PortfolioAnalyticsCalculator, ValidatedTrade, PortfolioAnalyticsResult>(
             "portfolio-analytics-calculator"
         );
 

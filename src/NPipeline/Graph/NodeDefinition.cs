@@ -55,46 +55,6 @@ public enum NodeKind
 }
 
 /// <summary>
-///     Legacy nested identity configuration kept for compatibility.
-/// </summary>
-public sealed record NodeIdentity(
-    string Id,
-    string Name);
-
-/// <summary>
-///     Legacy nested type-system configuration kept for compatibility.
-/// </summary>
-public sealed record NodeTypeSystem(
-    Type NodeType,
-    NodeKind Kind,
-    Type? InputType = null,
-    Type? OutputType = null);
-
-/// <summary>
-///     Legacy nested execution configuration kept for compatibility.
-/// </summary>
-public sealed record NodeExecutionConfig(
-    IExecutionStrategy? ExecutionStrategy = null,
-    TransformCardinality? DeclaredCardinality = null);
-
-/// <summary>
-///     Legacy nested merge configuration kept for compatibility.
-/// </summary>
-public sealed record NodeMergeConfig(
-    MergeType? MergeStrategy = null,
-    bool HasCustomMerge = false,
-    bool IsJoin = false,
-    CustomMergeDelegate? CustomMerge = null);
-
-/// <summary>
-///     Legacy nested lineage configuration kept for compatibility.
-/// </summary>
-public sealed record NodeLineageConfig(
-    LineageAdapterDelegate? LineageAdapter = null,
-    Type? LineageMapperType = null,
-    SinkLineageUnwrapDelegate? SinkLineageUnwrap = null);
-
-/// <summary>
 ///     Represents the definition of a node within the pipeline graph.
 /// </summary>
 /// <remarks>
@@ -113,7 +73,6 @@ public sealed record NodeDefinition(
     TransformCardinality? DeclaredCardinality = null,
     MergeType? MergeStrategy = null,
     bool HasCustomMerge = false,
-    bool IsJoin = false,
     CustomMergeDelegate? CustomMerge = null,
     LineageAdapterDelegate? LineageAdapter = null,
     Type? LineageMapperType = null,
@@ -123,63 +82,10 @@ public sealed record NodeDefinition(
     Type? SecondInputType = null)
 {
     /// <summary>
-    ///     Compatibility constructor for older nested record callers.
-    /// </summary>
-    public NodeDefinition(
-        NodeIdentity identity,
-        NodeTypeSystem typeSystem,
-        NodeExecutionConfig executionConfig,
-        NodeMergeConfig mergeConfig,
-        NodeLineageConfig lineageConfig)
-        : this(
-            identity.Id,
-            identity.Name,
-            typeSystem.NodeType,
-            typeSystem.Kind,
-            typeSystem.InputType,
-            typeSystem.OutputType,
-            executionConfig.ExecutionStrategy,
-            executionConfig.DeclaredCardinality,
-            mergeConfig.MergeStrategy,
-            mergeConfig.HasCustomMerge,
-            mergeConfig.IsJoin,
-            mergeConfig.CustomMerge,
-            lineageConfig.LineageAdapter,
-            lineageConfig.LineageMapperType,
-            lineageConfig.SinkLineageUnwrap)
-    {
-    }
-
-    /// <summary>
     ///     Creates the node for a run, or null when the run's <see cref="INodeFactory" /> creates it. Unlike a
     ///     preconfigured instance it leaves the graph reusable, so it must not capture anything that belongs to one run.
     /// </summary>
     internal Func<INode>? CreateInstance { get; init; }
-
-    /// <summary>
-    ///     Legacy nested identity view.
-    /// </summary>
-    public NodeIdentity Identity => new(Id, Name);
-
-    /// <summary>
-    ///     Legacy nested type-system view.
-    /// </summary>
-    public NodeTypeSystem TypeSystem => new(NodeType, Kind, InputType, OutputType);
-
-    /// <summary>
-    ///     Legacy nested execution view.
-    /// </summary>
-    public NodeExecutionConfig ExecutionConfig => new(ExecutionStrategy, DeclaredCardinality);
-
-    /// <summary>
-    ///     Legacy nested merge view.
-    /// </summary>
-    public NodeMergeConfig MergeConfig => new(MergeStrategy, HasCustomMerge, IsJoin, CustomMerge);
-
-    /// <summary>
-    ///     Legacy nested lineage view.
-    /// </summary>
-    public NodeLineageConfig LineageConfig => new(LineageAdapter, LineageMapperType, SinkLineageUnwrap);
 
     /// <summary>
     ///     Creates a new NodeDefinition with updated execution strategy.

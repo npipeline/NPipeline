@@ -165,12 +165,7 @@ public sealed class ObservabilitySurfaceTests
         var ctx = PipelineContext.CreateDefault();
         ctx.Observability.ExecutionObserver = observer;
 
-        var def = new NodeDefinition(
-            new NodeIdentity("n1", "n1"),
-            new NodeTypeSystem(typeof(DummyNode), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(),
-            new NodeMergeConfig(),
-            new NodeLineageConfig());
+        var def = new NodeDefinition("n1", "n1", typeof(DummyNode), NodeKind.Source, null, typeof(object));
 
         var inst = new DummyNode();
 
@@ -195,12 +190,7 @@ public sealed class ObservabilitySurfaceTests
         var ctx = PipelineContext.CreateDefault();
         ctx.Observability.ExecutionObserver = observer;
 
-        var def = new NodeDefinition(
-            new NodeIdentity("n1", "n1"),
-            new NodeTypeSystem(typeof(DummyNode), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(),
-            new NodeMergeConfig(),
-            new NodeLineageConfig());
+        var def = new NodeDefinition("n1", "n1", typeof(DummyNode), NodeKind.Source, null, typeof(object));
 
         var inst = new DummyNode();
 
@@ -228,12 +218,7 @@ public sealed class ObservabilitySurfaceTests
         var ctx = new PipelineContext(PipelineContextConfiguration.WithFactories(observabilityFactory: factory));
         ctx.Observability.ExecutionObserver = observer;
 
-        var def = new NodeDefinition(
-            new NodeIdentity("n1", "n1"),
-            new NodeTypeSystem(typeof(DummyNode), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(),
-            new NodeMergeConfig(),
-            new NodeLineageConfig());
+        var def = new NodeDefinition("n1", "n1", typeof(DummyNode), NodeKind.Source, null, typeof(object));
 
         var inst = new DummyNode();
 

@@ -47,11 +47,11 @@ public class AggregateNodePipeline : IPipelineDefinition
         );
 
         // Add aggregation nodes for different analytics dimensions
-        var eventCountAggregator = builder.AddAggregate<EventCountAggregator, FilteredAnalyticsEvent, string, EventCountMetrics>(
+        var eventCountAggregator = builder.AddAggregate<EventCountAggregator, FilteredAnalyticsEvent, EventCountMetrics>(
             "event-count-aggregator"
         );
 
-        var eventSumAggregator = builder.AddAggregate<EventSumAggregator, FilteredAnalyticsEvent, string, EventSumMetrics>(
+        var eventSumAggregator = builder.AddAggregate<EventSumAggregator, FilteredAnalyticsEvent, EventSumMetrics>(
             "event-sum-aggregator"
         );
 

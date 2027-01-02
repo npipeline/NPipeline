@@ -139,7 +139,7 @@ public sealed class FailureOriginTests
         var failure = await RunAndFailAsync(b =>
         {
             var source = b.AddSource<int>(() => failing == "source" ? Enumerable.Range(0, 1).Select<int, int>(_ => throw Boom()) : [1], "source");
-            var aggregate = b.AddAggregate<ThrowingAggregate, int, int, int>("aggregate");
+            var aggregate = b.AddAggregate<ThrowingAggregate, int, int>("aggregate");
             _ = b.Connect(source, aggregate).Connect(aggregate, b.AddSink<int>(_ => { }, "sink"));
         });
 

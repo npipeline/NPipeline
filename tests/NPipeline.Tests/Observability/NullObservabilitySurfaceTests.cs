@@ -48,10 +48,7 @@ public sealed class NullObservabilitySurfaceTests
         var surface = NullObservabilitySurface.Instance;
         var ctx = PipelineContext.CreateDefault();
 
-        var def = new NodeDefinition(
-            new NodeIdentity("n1", "n1"),
-            new NodeTypeSystem(typeof(object), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(), new NodeMergeConfig(), new NodeLineageConfig());
+        var def = new NodeDefinition("n1", "n1", typeof(object), NodeKind.Source, null, typeof(object));
 
         var graph = PipelineGraphBuilder.Create()
             .WithNodes(ImmutableList<NodeDefinition>.Empty)
@@ -69,10 +66,7 @@ public sealed class NullObservabilitySurfaceTests
         var surface = NullObservabilitySurface.Instance;
         var ctx = PipelineContext.CreateDefault();
 
-        var def = new NodeDefinition(
-            new NodeIdentity("n1", "n1"),
-            new NodeTypeSystem(typeof(object), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(), new NodeMergeConfig(), new NodeLineageConfig());
+        var def = new NodeDefinition("n1", "n1", typeof(object), NodeKind.Source, null, typeof(object));
 
         var graph = PipelineGraphBuilder.Create()
             .WithNodes(ImmutableList<NodeDefinition>.Empty)
@@ -91,10 +85,7 @@ public sealed class NullObservabilitySurfaceTests
         var surface = NullObservabilitySurface.Instance;
         var ctx = PipelineContext.CreateDefault();
 
-        var def = new NodeDefinition(
-            new NodeIdentity("n1", "n1"),
-            new NodeTypeSystem(typeof(object), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(), new NodeMergeConfig(), new NodeLineageConfig());
+        var def = new NodeDefinition("n1", "n1", typeof(object), NodeKind.Source, null, typeof(object));
 
         var graph = PipelineGraphBuilder.Create()
             .WithNodes(ImmutableList<NodeDefinition>.Empty)

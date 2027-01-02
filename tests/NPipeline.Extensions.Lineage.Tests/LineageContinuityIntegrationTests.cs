@@ -431,7 +431,7 @@ public sealed class LineageContinuityIntegrationTests
 
             var source = builder.AddSource<NumbersSourceNode, int>("source");
             var transform = builder.AddTransform<IncrementTransformNode, int, int>("transform");
-            var aggregate = builder.AddAggregate<SumAggregateNode, int, int, int>("aggregate");
+            var aggregate = builder.AddAggregate<SumAggregateNode, int, int>("aggregate");
             var sink = builder.AddSink<DrainSinkNode<int>, int>("sink");
 
             builder.Connect(source, transform)
@@ -486,7 +486,7 @@ public sealed class LineageContinuityIntegrationTests
             var parallel = builder.AddTransform<ParallelTransformNode, int, int>("parallel_transform")
                 .WithBlockingParallelism(builder, 4, 32);
 
-            var aggregate = builder.AddAggregate<PassThroughAggregateNode, int, int, int>("aggregate");
+            var aggregate = builder.AddAggregate<PassThroughAggregateNode, int, int>("aggregate");
             var sink = builder.AddSink<DrainSinkNode<int>, int>("sink");
 
             builder.Connect(source, parallel)
@@ -503,7 +503,7 @@ public sealed class LineageContinuityIntegrationTests
 
             var source = builder.AddSource<SamplingSourceNode, int>("source");
             var transform = builder.AddTransform<IncrementTransformNode, int, int>("transform");
-            var aggregate = builder.AddAggregate<PassThroughAggregateNode, int, int, int>("aggregate");
+            var aggregate = builder.AddAggregate<PassThroughAggregateNode, int, int>("aggregate");
             var sink = builder.AddSink<DrainSinkNode<int>, int>("sink");
 
             builder.Connect(source, transform)
@@ -519,7 +519,7 @@ public sealed class LineageContinuityIntegrationTests
             EnableLineage(builder, context);
 
             var source = builder.AddSource<EmptySourceNode, int>("source");
-            var aggregate = builder.AddAggregate<EmitConstantOnEmptyAggregateNode, int, int, int>("aggregate");
+            var aggregate = builder.AddAggregate<EmitConstantOnEmptyAggregateNode, int, int>("aggregate");
             var sink = builder.AddSink<DrainSinkNode<int>, int>("sink");
 
             builder.Connect(source, aggregate)
@@ -537,7 +537,7 @@ public sealed class LineageContinuityIntegrationTests
             var transform = builder.AddTransform<RetryMetadataTransformNode, int, int>("retry_transform");
             builder.WithResilience(transform, o => o with { ItemRetry = new ItemRetryOptions { MaxRetries = 3 } });
             builder.AddResiliencePolicy(transform, new RetryWithinLimitPolicy());
-            var aggregate = builder.AddAggregate<PassThroughAggregateNode, int, int, int>("aggregate");
+            var aggregate = builder.AddAggregate<PassThroughAggregateNode, int, int>("aggregate");
             var sink = builder.AddSink<DrainSinkNode<int>, int>("sink");
 
             builder.Connect(source, transform)

@@ -275,22 +275,6 @@ public sealed partial class PipelineBuilder
     }
 
     /// <summary>
-    ///     Adds an aggregate node whose accumulator and result types differ to the pipeline.
-    /// </summary>
-    /// <param name="name">Optional node name. If not provided, an auto-generated name will be used.</param>
-    public AggregateNodeHandle<TIn, TResult> AddAggregate<TNode, TIn, TKey, TAccumulate, TResult>(string? name = null)
-        where TNode : IAggregateNode<TIn, TResult> where TKey : notnull =>
-        AddAggregate<TNode, TIn, TResult>(name);
-
-    /// <summary>
-    ///     Adds a simplified aggregate node to the pipeline where the accumulator and result types are the same.
-    /// </summary>
-    /// <param name="name">Optional node name. If not provided, an auto-generated name will be used.</param>
-    public AggregateNodeHandle<TIn, TResult> AddAggregate<TNode, TIn, TKey, TResult>(string? name = null)
-        where TNode : IAggregateNode<TIn, TResult> where TKey : notnull =>
-        AddAggregate<TNode, TIn, TResult>(name);
-
-    /// <summary>
     ///     Registers a pre-configured node instance to be used at execution time.
     /// </summary>
     public PipelineBuilder AddPreconfiguredNodeInstance(string nodeId, INode instance)
@@ -414,7 +398,6 @@ public sealed partial class PipelineBuilder
         LineageAdapterDelegate? lineageAdapter = null;
         SinkLineageUnwrapDelegate? sinkUnwrap = null;
         CustomMergeDelegate? customMerge = null;
-        var isJoin = kind == NodeKind.Join;
 
         RegistrationPlanner.PrepareNode(kind, nodeType);
 
@@ -461,7 +444,6 @@ public sealed partial class PipelineBuilder
             DeclaredCardinality: meta.DeclaredCardinality,
             MergeStrategy: meta.MergeStrategy,
             HasCustomMerge: meta.HasCustomMerge,
-            IsJoin: isJoin,
             CustomMerge: customMerge,
             LineageAdapter: lineageAdapter,
             LineageMapperType: meta.LineageMapperType,

@@ -48,7 +48,7 @@ Register and connect:
 
 ```csharp
 var source = builder.AddSource<SaleSource, Sale>("sales");
-var aggregate = builder.AddAggregate<SalesTotal, Sale, string, SalesSummary>("totals");
+var aggregate = builder.AddAggregate<SalesTotal, Sale, SalesSummary>("totals");
 var sink = builder.AddSink<ReportSink, SalesSummary>("report");
 
 builder.Connect(source, aggregate);
@@ -127,7 +127,7 @@ public sealed class GrandTotal : IAggregateNode<Sale, decimal>
 }
 ```
 
-Register it with its input and result types: `builder.AddAggregate<GrandTotal, Sale, decimal>("grand-total")`.
+Register it like any other aggregate: `builder.AddAggregate<GrandTotal, Sale, decimal>("grand-total")`.
 
 ## Configuration Options
 

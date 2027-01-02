@@ -65,7 +65,7 @@ public sealed class NodeExecutorNullHandlingTests
         await BehaviorPipeline.RunAsync(b =>
         {
             var source = b.AddSource(() => items, "source");
-            var aggregate = b.AddAggregate<PassThroughAggregate<T>, T, int, T>("aggregate");
+            var aggregate = b.AddAggregate<PassThroughAggregate<T>, T, T>("aggregate");
             var k = b.AddSink<CollectingSink<T>, T>("sink");
             _ = b.AddPreconfiguredNodeInstance(k.Id, sink);
             _ = b.Connect(source, aggregate).Connect(aggregate, k);

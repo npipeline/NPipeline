@@ -155,12 +155,7 @@ public sealed class PipelineExecutionSetupStageTests
             .Build();
 
     private static NodeDefinition CreateSourceNodeDefinition(string nodeId) =>
-        new(
-            new NodeIdentity(nodeId, nodeId),
-            new NodeTypeSystem(typeof(FakeSourceNode), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(),
-            new NodeMergeConfig(),
-            new NodeLineageConfig());
+        new(nodeId, nodeId, typeof(FakeSourceNode), NodeKind.Source, null, typeof(object));
 
     private sealed class FakeSourceNode : ISourceNode<object>
     {

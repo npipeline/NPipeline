@@ -45,7 +45,7 @@ public class TimeWindowedJoinPipeline : IPipelineDefinition
         // Add aggregation node for maintenance effectiveness metrics
         var effectivenessAggregation =
             builder
-                .AddAggregate<MaintenanceEffectivenessAggregator, EnrichedSensorData, string, MaintenanceEffectivenessReport, MaintenanceEffectivenessReport>(
+                .AddAggregate<MaintenanceEffectivenessAggregator, EnrichedSensorData, MaintenanceEffectivenessReport>(
                     "effectiveness-aggregation");
 
         // Add sink node for outputting results

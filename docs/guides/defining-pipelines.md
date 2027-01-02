@@ -67,8 +67,7 @@ await runner.RunAsync(definition, context, cancellationToken);
 | `AddStreamTransform<TNode, TIn, TOut>(name?)` | `TransformNodeHandle<TIn, TOut>` | Register a stream-level transform |
 | `AddSink<TNode, TIn>(name?)` | `SinkNodeHandle<TIn>` | Register a sink node |
 | `AddJoin<TNode, TIn1, TIn2, TOut>(name?)` | `JoinNodeHandle<TIn1, TIn2, TOut>` | Register a join node |
-| `AddAggregate<TNode, TIn, TKey, TResult>(name?)` | `AggregateNodeHandle<TIn, TResult>` | Register an aggregate node |
-| `AddAggregate<TNode, TIn, TResult>(name?)` | `AggregateNodeHandle<TIn, TResult>` | Register an aggregate node that has no key |
+| `AddAggregate<TNode, TIn, TResult>(name?)` | `AggregateNodeHandle<TIn, TResult>` | Register an aggregate node |
 
 Node names are optional but recommended - they appear in logs, metrics, and validation errors.
 

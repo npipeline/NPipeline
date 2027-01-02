@@ -18,12 +18,7 @@ public sealed class NodeNameGeneratorMoreTests
         var existing = new Dictionary<string, NodeDefinition>
         {
             {
-                a.Id, new NodeDefinition(
-                    new NodeIdentity(a.Id, "dup"),
-                    new NodeTypeSystem(typeof(object), NodeKind.Source),
-                    new NodeExecutionConfig(),
-                    new NodeMergeConfig(),
-                    new NodeLineageConfig())
+                a.Id, new NodeDefinition(a.Id, "dup", typeof(object), NodeKind.Source)
             },
         };
 
@@ -40,12 +35,7 @@ public sealed class NodeNameGeneratorMoreTests
 
         var list = new[]
         {
-            new NodeDefinition(
-                new NodeIdentity(a.Id, "NodeX"),
-                new NodeTypeSystem(typeof(object), NodeKind.Source),
-                new NodeExecutionConfig(),
-                new NodeMergeConfig(),
-                new NodeLineageConfig()),
+            new NodeDefinition(a.Id, "NodeX", typeof(object), NodeKind.Source),
         };
 
         var unique = NodeNameGenerator.GenerateUniqueNodeName("nodex", list);
@@ -61,12 +51,7 @@ public sealed class NodeNameGeneratorMoreTests
 
         var list = new[]
         {
-            new NodeDefinition(
-                new NodeIdentity(a.Id, "MyNode"),
-                new NodeTypeSystem(typeof(object), NodeKind.Source),
-                new NodeExecutionConfig(),
-                new NodeMergeConfig(),
-                new NodeLineageConfig()),
+            new NodeDefinition(a.Id, "MyNode", typeof(object), NodeKind.Source),
         };
 
         var act = () => NodeNameGenerator.EnsureUniqueName("mynode", list);

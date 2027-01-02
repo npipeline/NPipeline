@@ -225,7 +225,7 @@ public sealed class BranchingTerminalDrainTests
         public void Define(PipelineBuilder builder, PipelineContext context)
         {
             var source = builder.AddSource<YieldingSource, int>("source");
-            var aggregate = builder.AddAggregate<CountingAggregate, int, int, int>("aggregate");
+            var aggregate = builder.AddAggregate<CountingAggregate, int, int>("aggregate");
             _ = builder.Connect(source, aggregate);
             _ = builder.Connect(aggregate, builder.AddSink<AggregateResultSink, int>("aggregate-sink"));
             _ = builder.Connect(source, builder.AddSink<FirstSink, int>("first"));

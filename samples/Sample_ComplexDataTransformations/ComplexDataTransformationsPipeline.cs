@@ -55,10 +55,10 @@ public class ComplexDataTransformationsPipeline : IPipelineDefinition
         var productLookup = builder.AddTransform<ProductLookupNode, OrderCustomerJoin, EnrichedOrder>("product-lookup");
 
         // Add aggregation nodes for business insights
-        var salesAggregation = builder.AddAggregate<SalesByCategoryAggregator, EnrichedOrder, string, SalesByCategory>("sales-aggregation");
+        var salesAggregation = builder.AddAggregate<SalesByCategoryAggregator, EnrichedOrder, SalesByCategory>("sales-aggregation");
 
         var customerBehaviorAggregation =
-            builder.AddAggregate<CustomerBehaviorAggregator, OrderCustomerJoin, int, CustomerPurchaseBehavior>("customer-behavior-aggregation");
+            builder.AddAggregate<CustomerBehaviorAggregator, OrderCustomerJoin, CustomerPurchaseBehavior>("customer-behavior-aggregation");
 
         // Add lineage tracking node
         var lineageTracker = builder.AddTransform<LineageTrackingNode, object, LineageTrackedItem<object>>("lineage-tracker");

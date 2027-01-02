@@ -88,7 +88,7 @@ public sealed class WatermarkIntegrationTests
         public void Define(PipelineBuilder builder, PipelineContext context)
         {
             var source = builder.AddSource<SensorSource, SensorReading>("sensor_source");
-            var aggregateNode = builder.AddAggregate<SensorAverageNode, SensorReading, string, (double, int), double>("aggregate_node");
+            var aggregateNode = builder.AddAggregate<SensorAverageNode, SensorReading, double>("aggregate_node");
             var sink = builder.AddSink<AverageSink, double>("sink");
 
             builder.Connect(source, aggregateNode);

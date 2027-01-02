@@ -202,7 +202,7 @@ public sealed class NodeItemCountTests
         public void Define(PipelineBuilder builder, PipelineContext context)
         {
             var source = builder.AddSource<ReadingSource, Reading>("source").WithObservability(builder);
-            var aggregate = builder.AddAggregate<CountByKey, Reading, int, int>("aggregate").WithObservability(builder);
+            var aggregate = builder.AddAggregate<CountByKey, Reading, int>("aggregate").WithObservability(builder);
             var sink = builder.AddSink<DiscardingSink<int>, int>("sink").WithObservability(builder);
 
             _ = builder.Connect(source, aggregate);

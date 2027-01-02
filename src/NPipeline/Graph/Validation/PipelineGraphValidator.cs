@@ -253,7 +253,7 @@ public static class PipelineGraphValidator
 
         public IEnumerable<ValidationIssue> Evaluate(GraphValidationContext context)
         {
-            var joins = context.Graph.Nodes.Where(n => n.IsJoin).ToList();
+            var joins = context.Graph.Nodes.Where(n => n.Kind == NodeKind.Join).ToList();
 
             if (joins.Count == 0)
                 yield break;
@@ -466,7 +466,7 @@ public static class PipelineGraphValidator
                 if (src.OutputType is null || dst.InputType is null)
                     continue; // source may be raw or sink w/out typing
 
-                if (dst.IsJoin)
+                if (dst.Kind == NodeKind.Join)
                 {
                     var side = JoinEdges.ResolveSide(e, dst, src.OutputType);
 

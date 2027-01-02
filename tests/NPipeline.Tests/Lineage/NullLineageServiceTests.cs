@@ -21,33 +21,6 @@ public sealed class NullLineageTests
     }
 
     [Fact]
-    public async Task NullLineage_UnwrapLineageStream_ReturnsItemsUnchanged()
-    {
-        var service = NullLineage.Instance;
-        var items = new object[] { 1, "hello", null! }.ToAsyncEnumerable();
-        var results = new List<object?>();
-
-        await foreach (var item in service.UnwrapLineageStream(items))
-        {
-            results.Add(item);
-        }
-
-        Assert.Equal(3, results.Count);
-        Assert.Equal(1, results[0]);
-        Assert.Equal("hello", results[1]);
-        Assert.Null(results[2]);
-    }
-
-    [Fact]
-    public void NullLineage_WrapNodeOutput_ReturnsOriginalStream()
-    {
-        var service = NullLineage.Instance;
-        var output = new DataStream<string>(Array.Empty<string>().ToAsyncEnumerable(), "out");
-        var result = service.WrapNodeOutput(output, "n1", Guid.NewGuid(), null, null, LineageOutcomeReason.Emitted);
-        Assert.Same(output, result);
-    }
-
-    [Fact]
     public void NullLineage_WrapNodeOutputFromInputLineage_ReturnsOriginalStream()
     {
         var service = NullLineage.Instance;

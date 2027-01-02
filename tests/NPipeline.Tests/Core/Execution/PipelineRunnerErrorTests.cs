@@ -31,12 +31,7 @@ public sealed class PipelineRunnerErrorTests
         var nodeId = "failingNode";
         var failingNode = new FailingNode(3); // Fails 3 times
 
-        var nodeDef = new NodeDefinition(
-            new NodeIdentity(nodeId, nodeId),
-            new NodeTypeSystem(typeof(FailingNode), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(),
-            new NodeMergeConfig(),
-            new NodeLineageConfig());
+        var nodeDef = new NodeDefinition(nodeId, nodeId, typeof(FailingNode), NodeKind.Source, null, typeof(object));
 
         var graph = PipelineGraphBuilder.Create()
             .WithNodes([nodeDef])
@@ -95,12 +90,7 @@ public sealed class PipelineRunnerErrorTests
         // Arrange
         var nodeId = "cancellableNode";
 
-        var nodeDef = new NodeDefinition(
-            new NodeIdentity(nodeId, nodeId),
-            new NodeTypeSystem(typeof(FailingNode), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(),
-            new NodeMergeConfig(),
-            new NodeLineageConfig());
+        var nodeDef = new NodeDefinition(nodeId, nodeId, typeof(FailingNode), NodeKind.Source, null, typeof(object));
 
         var graph = new PipelineGraph
         {
@@ -165,12 +155,7 @@ public sealed class PipelineRunnerErrorTests
         var innerException = new NodeExecutionException(nodeId, "Specific node error");
         var failingNode = new FailingNode(1); // Fails once
 
-        var nodeDef = new NodeDefinition(
-            new NodeIdentity(nodeId, nodeId),
-            new NodeTypeSystem(typeof(FailingNode), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(),
-            new NodeMergeConfig(),
-            new NodeLineageConfig());
+        var nodeDef = new NodeDefinition(nodeId, nodeId, typeof(FailingNode), NodeKind.Source, null, typeof(object));
 
         var graph = new PipelineGraph
         {
@@ -227,12 +212,7 @@ public sealed class PipelineRunnerErrorTests
         var innerException = new Exception("A general error occurred");
         var failingNode = new FailingNode(1); // Fails once
 
-        var nodeDef = new NodeDefinition(
-            new NodeIdentity(nodeId, nodeId),
-            new NodeTypeSystem(typeof(FailingNode), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(),
-            new NodeMergeConfig(),
-            new NodeLineageConfig());
+        var nodeDef = new NodeDefinition(nodeId, nodeId, typeof(FailingNode), NodeKind.Source, null, typeof(object));
 
         var graph = new PipelineGraph
         {

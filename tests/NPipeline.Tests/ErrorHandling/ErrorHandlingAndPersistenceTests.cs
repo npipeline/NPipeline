@@ -25,13 +25,7 @@ public sealed class ErrorHandlingAndPersistenceTests
         var policy = new RestartingPolicy(2);
         context.ExecutionConfiguration.ResiliencePolicy = policy;
 
-        var nodeDef = new NodeDefinition(
-            new NodeIdentity("s1", "s1"),
-            new NodeTypeSystem(typeof(FailingSourceNode), NodeKind.Source, null, typeof(object)),
-            new NodeExecutionConfig(
-                new ResilientExecutionStrategy(new SequentialExecutionStrategy())),
-            new NodeMergeConfig(),
-            new NodeLineageConfig());
+        var nodeDef = new NodeDefinition("s1", "s1", typeof(FailingSourceNode), NodeKind.Source, null, typeof(object), ExecutionStrategy: new ResilientExecutionStrategy(new SequentialExecutionStrategy()));
 
         var graph = PipelineGraphBuilder.Create()
             .WithNodes(ImmutableList.Create(nodeDef))

@@ -324,7 +324,7 @@ public class PipelineExecutionBenchmarks : IDisposable
         public void Define(PipelineBuilder b, PipelineContext c)
         {
             var src = b.AddSource<IntGeneratorSource, int>("src");
-            var agg = b.AddAggregate<SimpleAggregateNode, int, int, int, int>("agg");
+            var agg = b.AddAggregate<SimpleAggregateNode, int, int>("agg");
             var sink = b.AddSink<BlackHoleSink, int>("sink");
 
             b.Connect(src, agg).Connect(agg, sink);

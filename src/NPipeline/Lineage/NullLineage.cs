@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using NPipeline.Configuration;
 using NPipeline.DataFlow;
 using NPipeline.Graph;
@@ -21,12 +20,6 @@ public sealed class NullLineage : ILineage
     public bool SupportsItemLevelLineage => false;
 
     /// <inheritdoc />
-    public LineageAdapterDelegate? BuildLineageAdapter<TIn, TOut>(Type? lineageMapperType) => null;
-
-    /// <inheritdoc />
-    public SinkLineageUnwrapDelegate? BuildSinkLineageUnwrapDelegate<TIn>() => null;
-
-    /// <inheritdoc />
     public LineageAdapterDelegate? BuildLineageAdapter(Type? inType, Type? outType, Type? lineageMapperType) => null;
 
     /// <inheritdoc />
@@ -34,20 +27,6 @@ public sealed class NullLineage : ILineage
 
     /// <inheritdoc />
     public IDataStream WrapSourceStream(IDataStream sourcePipe, string nodeId, Guid pipelineId, string? pipelineName, LineageOptions? options) => sourcePipe;
-
-    /// <inheritdoc />
-    public async IAsyncEnumerable<object> UnwrapLineageStream(IAsyncEnumerable<object?> source, [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        await foreach (var item in source.WithCancellation(ct).ConfigureAwait(false))
-        {
-            yield return item!;
-        }
-    }
-
-    /// <inheritdoc />
-    public IDataStream WrapNodeOutput(IDataStream output, string currentNodeId, Guid pipelineId, string? pipelineName, LineageOptions? options,
-        LineageOutcomeReason outcome, CancellationToken ct = default) =>
-        output;
 
     /// <inheritdoc />
     public IDataStream WrapNodeOutputFromInputLineage(IDataStream output, IAsyncEnumerable<object?> inputLineageContext,

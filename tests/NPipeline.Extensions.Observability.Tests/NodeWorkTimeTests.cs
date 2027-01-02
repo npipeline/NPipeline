@@ -90,7 +90,7 @@ public sealed class NodeWorkTimeTests
         var metrics = await RunAsync(b =>
         {
             var source = b.AddSource<int>(new SlowSource(), "source");
-            var aggregate = b.AddAggregate<Count, int, int, int>("aggregate");
+            var aggregate = b.AddAggregate<Count, int, int>("aggregate");
             var join = b.AddJoin<Pair, int, string, int>("join");
             var parallel = b.AddTransform<int, int>(x => x, "parallel");
             _ = parallel.RunParallel(b, o => o.MaxDegreeOfParallelism(2));
