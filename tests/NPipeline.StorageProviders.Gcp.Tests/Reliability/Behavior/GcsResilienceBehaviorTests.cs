@@ -282,10 +282,13 @@ public sealed class GcsResilienceBehaviorTests
         var attempts = 0;
 
         A.CallTo(() => client.UploadObjectAsync(A<Object>._, A<Stream>._, A<UploadObjectOptions>._, A<CancellationToken>._, A<IProgress<IUploadProgress>>._))
-            .ReturnsLazily(() =>
+            .ReturnsLazily(async call =>
             {
                 attempts++;
-                return Task.FromException<Object>(ApiError(HttpStatusCode.Forbidden));
+
+                // Like the SDK, read the data before failing. Otherwise the write can throw before the commit does.
+                await call.GetArgument<Stream>(1)!.CopyToAsync(Stream.Null);
+                throw ApiError(HttpStatusCode.Forbidden);
             });
 
         var stream = await provider.OpenWriteAsync(Uri);

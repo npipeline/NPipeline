@@ -16,6 +16,24 @@ public class GcsWriteStreamTests
     public GcsWriteStreamTests()
     {
         _fakeStorageClient = A.Fake<StorageClient>();
+        FakeUpload(_ => new Object());
+    }
+
+    // Reads the source to its end before it answers, like the SDK does. A fake that answers straight away ends the
+    // upload while the test is still writing, so the write can throw before the test reaches CommitAsync.
+    private void FakeUpload(Func<CancellationToken, Object> respond)
+    {
+        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
+                A<Object>._,
+                A<Stream>._,
+                A<UploadObjectOptions>._,
+                A<CancellationToken>._))
+            .ReturnsLazily(async call =>
+            {
+                var token = call.GetArgument<CancellationToken>(3);
+                await call.GetArgument<Stream>(1)!.CopyToAsync(Stream.Null, token);
+                return respond(token);
+            });
     }
 
     [Fact]
@@ -247,13 +265,6 @@ public class GcsWriteStreamTests
     public async Task CommitAsync_UploadsToGcs()
     {
         // Arrange
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .Returns(Task.FromResult(new Object()));
-
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName, "application/json");
         var data = new byte[] { 1, 2, 3, 4, 5 };
         await stream.WriteAsync(data, 0, data.Length);
@@ -322,13 +333,6 @@ public class GcsWriteStreamTests
     public async Task CommitAsync_WithoutContentType_UploadsToGcsWithoutContentType()
     {
         // Arrange
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .Returns(Task.FromResult(new Object()));
-
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         var data = new byte[] { 1, 2, 3, 4, 5 };
         await stream.WriteAsync(data, 0, data.Length);
@@ -358,12 +362,7 @@ public class GcsWriteStreamTests
             HttpStatusCode = HttpStatusCode.Unauthorized,
         };
 
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .ThrowsAsync(gcsException);
+        FakeUpload(_ => throw gcsException);
 
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         var data = new byte[] { 1, 2, 3, 4, 5 };
@@ -382,12 +381,7 @@ public class GcsWriteStreamTests
             HttpStatusCode = HttpStatusCode.Forbidden,
         };
 
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .ThrowsAsync(gcsException);
+        FakeUpload(_ => throw gcsException);
 
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         var data = new byte[] { 1, 2, 3, 4, 5 };
@@ -406,12 +400,7 @@ public class GcsWriteStreamTests
             HttpStatusCode = HttpStatusCode.NotFound,
         };
 
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .ThrowsAsync(gcsException);
+        FakeUpload(_ => throw gcsException);
 
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         var data = new byte[] { 1, 2, 3, 4, 5 };
@@ -430,12 +419,7 @@ public class GcsWriteStreamTests
             HttpStatusCode = HttpStatusCode.BadRequest,
         };
 
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .ThrowsAsync(gcsException);
+        FakeUpload(_ => throw gcsException);
 
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         var data = new byte[] { 1, 2, 3, 4, 5 };
@@ -454,12 +438,7 @@ public class GcsWriteStreamTests
             HttpStatusCode = HttpStatusCode.Conflict,
         };
 
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .ThrowsAsync(gcsException);
+        FakeUpload(_ => throw gcsException);
 
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         var data = new byte[] { 1, 2, 3, 4, 5 };
@@ -478,12 +457,7 @@ public class GcsWriteStreamTests
             HttpStatusCode = HttpStatusCode.InternalServerError,
         };
 
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .ThrowsAsync(gcsException);
+        FakeUpload(_ => throw gcsException);
 
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         var data = new byte[] { 1, 2, 3, 4, 5 };
@@ -497,13 +471,6 @@ public class GcsWriteStreamTests
     public async Task CommitAsync_CalledMultipleTimes_UploadsOnlyOnce()
     {
         // Arrange
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .Returns(Task.FromResult(new Object()));
-
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         var data = new byte[] { 1, 2, 3, 4, 5 };
         await stream.WriteAsync(data, 0, data.Length);
@@ -559,13 +526,6 @@ public class GcsWriteStreamTests
     public async Task CommitAsync_WithLargeData_UploadsAllData()
     {
         // Arrange
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .Returns(Task.FromResult(new Object()));
-
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         var data = new byte[1024 * 1024]; // 1MB
 
@@ -593,13 +553,6 @@ public class GcsWriteStreamTests
     public async Task CommitAsync_WithMultipleWrites_UploadsAllData()
     {
         // Arrange
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .Returns(Task.FromResult(new Object()));
-
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         var data = new byte[100];
 
@@ -629,13 +582,6 @@ public class GcsWriteStreamTests
     public async Task CommitAsync_WithVariousContentTypes_SetsContentTypeCorrectly(string contentType)
     {
         // Arrange
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .Returns(Task.FromResult(new Object()));
-
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName, contentType);
         var data = new byte[] { 1, 2, 3, 4, 5 };
         await stream.WriteAsync(data, 0, data.Length);
@@ -712,13 +658,6 @@ public class GcsWriteStreamTests
     public async Task CommitAsync_WithEmptyStream_StillUploads()
     {
         // Arrange
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .Returns(Task.FromResult(new Object()));
-
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
 
         // Act - No data written
@@ -768,12 +707,7 @@ public class GcsWriteStreamTests
         using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
 
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .ThrowsAsync(new OperationCanceledException(cts.Token));
+        FakeUpload(_ => throw new OperationCanceledException(cts.Token));
 
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         stream.Write([1, 2, 3], 0, 3);
@@ -789,13 +723,6 @@ public class GcsWriteStreamTests
     [Fact]
     public async Task CommitAsync_CalledTwice_Throws()
     {
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(
-                A<Object>._,
-                A<Stream>._,
-                A<UploadObjectOptions>._,
-                A<CancellationToken>._))
-            .Returns(Task.FromResult(new Object()));
-
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         await stream.WriteAsync(new byte[] { 1, 2, 3, 4, 5 }, 0, 5);
 
@@ -819,9 +746,11 @@ public class GcsWriteStreamTests
         // The upload once ran under a hard-coded 5-minute CancelAfter, which cut off large uploads.
         var cancelledWhenSeen = true;
 
-        A.CallTo(() => _fakeStorageClient.UploadObjectAsync(A<Object>._, A<Stream>._, A<UploadObjectOptions>._, A<CancellationToken>._))
-            .Invokes(call => cancelledWhenSeen = call.GetArgument<CancellationToken>(3).IsCancellationRequested)
-            .Returns(Task.FromResult(new Object()));
+        FakeUpload(token =>
+        {
+            cancelledWhenSeen = token.IsCancellationRequested;
+            return new Object();
+        });
 
         var stream = new GcsWriteStream(_fakeStorageClient, TestBucket, TestObjectName);
         await stream.WriteAsync(new byte[] { 1 });
