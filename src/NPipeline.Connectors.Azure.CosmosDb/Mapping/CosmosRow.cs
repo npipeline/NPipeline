@@ -1,6 +1,7 @@
 using System.Text.Json;
 using NPipeline.Connectors.Database;
 using NPipeline.Connectors.Mapping;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Connectors.Azure.CosmosDb.Mapping;
 
@@ -11,6 +12,8 @@ namespace NPipeline.Connectors.Azure.CosmosDb.Mapping;
 public sealed class CosmosRow
     : ICosmosDataWrapper
 {
+    private static readonly CollectibleAwareSerializerOptions JsonOptions = new(JsonSerializerOptions.Default);
+
     private readonly bool _caseInsensitive;
     private readonly Dictionary<string, int> _columnIndexes;
     private readonly JsonElement _document;
@@ -347,7 +350,7 @@ public sealed class CosmosRow
 
             try
             {
-                value = JsonSerializer.Deserialize<T>(property.GetRawText());
+                value = JsonSerializer.Deserialize<T>(property.GetRawText(), JsonOptions.For(typeof(T)));
                 return true;
             }
             catch (JsonException)
@@ -448,7 +451,7 @@ public sealed class CosmosRow
 
             try
             {
-                value = JsonSerializer.Deserialize<T>(property.GetRawText());
+                value = JsonSerializer.Deserialize<T>(property.GetRawText(), JsonOptions.For(typeof(T)));
                 return true;
             }
             catch (Exception ex) when (ex is JsonException or NotSupportedException)

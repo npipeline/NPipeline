@@ -44,6 +44,9 @@ public abstract class DatabaseHarness
 {
     public abstract string Name { get; }
 
+    /// <summary>Connects to the database, or is empty for one that runs in process.</summary>
+    public virtual string ConnectionString => string.Empty;
+
     /// <summary>The connector's default column name for a member (Postgres uses snake_case).</summary>
     public virtual string ColumnName(string member) => member;
 

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NPipeline.ErrorHandling;
+using NPipeline.Execution.Caching;
 using NPipeline.Lineage;
 using NPipeline.Pipeline;
 
@@ -8,11 +9,11 @@ namespace NPipeline.Sampling;
 
 internal static class PipelineSampleErrorReporter
 {
-    private static readonly JsonSerializerOptions SafeSerializeOptions = new()
+    private static readonly CollectibleAwareSerializerOptions SafeSerializeOptions = new(new JsonSerializerOptions
     {
         ReferenceHandler = ReferenceHandler.IgnoreCycles,
         MaxDepth = 16,
-    };
+    });
 
     private static readonly JsonSerializerOptions SafeDeserializeOptions = new()
     {
@@ -87,7 +88,7 @@ internal static class PipelineSampleErrorReporter
 
         try
         {
-            var json = JsonSerializer.Serialize(item, SafeSerializeOptions);
+            var json = JsonSerializer.Serialize(item, SafeSerializeOptions.For(item.GetType()));
             return JsonSerializer.Deserialize<object>(json, SafeDeserializeOptions);
         }
 #pragma warning disable CA1031

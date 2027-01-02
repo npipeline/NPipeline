@@ -48,7 +48,8 @@ public sealed class DataStreamWrapperServiceRouteOptionsTests
                 counter,
                 PipelineContext.CreateDefault(),
                 graph,
-                routeNodeId);
+                routeNodeId,
+                FrozenDictionary<string, INode>.Empty);
         };
 
         var thrown = act.Should().Throw<InvalidOperationException>();
@@ -88,7 +89,8 @@ public sealed class DataStreamWrapperServiceRouteOptionsTests
             counter,
             PipelineContext.CreateDefault(),
             bound.Graph,
-            routeNodeId);
+            routeNodeId,
+            FrozenDictionary<string, INode>.Empty);
 
         var edgeRouted = wrapped.Should().BeAssignableTo<IEdgeRoutedDataStream>().Subject;
 

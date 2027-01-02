@@ -16,6 +16,8 @@ public sealed class ServiceBusHarness(string connectionString, string administra
 
     public override string Name => "Service Bus";
 
+    public override object[] Connection => [connectionString, administrationConnectionString];
+
     public override TimeSpan RedeliveryDelay => TimeSpan.FromSeconds(1);
 
     public override async ValueTask DisposeAsync()

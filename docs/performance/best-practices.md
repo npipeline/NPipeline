@@ -152,7 +152,7 @@ For a 1 million row CSV at 500 bytes per row: streaming uses ~1–2 MB; `.ToList
 | **Context caching** | ~150–250μs saved per 1K items by caching retry options, tracer, and logger at node scope | Automatic |
 | **Synchronous completion** | Up to 90% reduction in GC pressure for synchronous transforms | Return `ValueTask.FromResult(...)` from `TransformAsync` |
 | **Compiled expression factories** | Node instantiation as fast as `new()` after first call | Automatic |
-| **Execution plan caching** | Skips type inspection on repeated pipeline runs | Automatic (disable with `WithoutExecutionPlanCache()`) |
+| **Delegate caching** | Compiles each node type's delegates once per process | Automatic |
 | **Object pooling** | Reuses common collection types during orchestration | Automatic |
 
 ### NPipeline vs Alternatives
@@ -169,5 +169,5 @@ For a 1 million row CSV at 500 bytes per row: streaming uses ~1–2 MB; `.ToList
 ## Next Steps
 
 - [Synchronous Fast Paths](synchronous-fast-paths.md) - eliminate Task allocations
-- [Execution Plan Caching](execution-plan-caching.md) - avoid reflection on repeated runs
+- [Graph Caching](graph-caching.md) - build the pipeline graph once instead of on every run
 - [Parallel Execution](../guides/parallel-execution.md) - scale CPU-bound work

@@ -275,23 +275,45 @@ public class ProcessingPipeline : IPipelineDefinition
 
 ### Nesting Guidelines
 
-| Depth | Overhead per Item | Recommendation |
-|-------|-------------------|----------------|
-| 1 level | ~2–3 μs | Common, recommended |
-| 2 levels | ~4–6 μs | Good for layered architectures |
-| 3+ levels | ~6+ μs | Consider flattening |
+| Depth | Recommendation |
+|-------|----------------|
+| 1 level | Common, recommended |
+| 2 levels | Good for layered architectures |
+| 3+ levels | Consider flattening |
+
+Every level adds the cost of a complete sub-pipeline run for each item. See [Performance](#performance).
 
 Context inheritance is configurable at each level - inner levels don't automatically inherit from outer levels.
 
 ## Performance
 
-### Overhead Breakdown
+### Mark Sub-Pipelines as Cacheable
 
-| Component | Cost per Item |
-|-----------|--------------|
-| Context creation | ~1–2 μs |
-| Input/output transfer | ~0.5 μs |
-| **Total per level** | **~2–3 μs** |
+A composite node runs its sub-pipeline once for every item. By default, each of those runs calls `Define`, then builds and validates the graph again. If `Define` ignores the `PipelineContext` that it's given, add the `[CacheableGraph]` attribute, so that the graph is built once:
+
+```csharp
+using NPipeline.Attributes;
+
+[CacheableGraph]
+public class EnrichmentPipeline : IPipelineDefinition
+{
+    // ...
+}
+```
+
+This is the most effective optimization for a composite node. The following table shows the cost of one level for each item, measured with a sub-pipeline of an input, one transform, and an output (.NET 10, Apple silicon):
+
+| Sub-pipeline | Time per item | Allocated per item |
+|--------------|---------------|--------------------|
+| Without `[CacheableGraph]` | 15 μs | 30 KB |
+| With `[CacheableGraph]` | 7 μs | 16 KB |
+
+You can mark the parent pipeline too. For a parent that processes one item per run, marking both pipelines reduces a run from 45 μs to 15 μs. Two things differ when the parent is marked:
+
+- The composite node keeps one runner for all runs of the parent, so a circuit breaker in the sub-pipeline keeps its state from one run of the parent to the next, as the parent's own breakers do.
+- If you pass a `serviceProvider` to `AddComposite`, the parent's graph is rebuilt on every run, because the provider can be a scope that ends with the run. Marking the sub-pipeline still works.
+
+For the rules that a marked definition must follow, see [Graph Caching](../performance/graph-caching.md#the-contract).
 
 ### When to Use Composition
 
@@ -306,9 +328,9 @@ Context inheritance is configurable at each level - inner levels don't automatic
 
 ### Optimization Tips
 
-1. **Minimize context inheritance** - `Default` (no data inheritance) is fastest
-2. **Limit nesting depth** to 2–3 levels
-3. **Reuse pipeline definitions** - avoid recreating definitions per item
+1. **Mark sub-pipelines with `[CacheableGraph]`** - see [Mark sub-pipelines as cacheable](#mark-sub-pipelines-as-cacheable)
+2. **Minimize context inheritance** - `Default` (no data inheritance) is fastest
+3. **Limit nesting depth** to 2–3 levels
 4. **Use async operations** - non-blocking I/O in sub-pipelines
 
 ## Testing
@@ -377,7 +399,7 @@ When using DI, sub-pipeline definitions are resolved from the container. Set `fa
 |---------|-------|-----|
 | Sub-pipeline missing parameters | Context inheritance disabled | Enable `InheritParentParameters` |
 | Parent context modified by child | Bug - should not happen | File an issue |
-| High overhead per item | Deep nesting or heavy inheritance | Reduce nesting, use `Default` config |
+| High overhead per item | Sub-pipeline graph rebuilt for every item, deep nesting, or heavy inheritance | Add `[CacheableGraph]` to the sub-pipeline, reduce nesting, use `Default` config |
 | Sub-pipeline errors not handled | No resilience policy | Add policy on composite node or inside sub-pipeline |
 
 ## See Also

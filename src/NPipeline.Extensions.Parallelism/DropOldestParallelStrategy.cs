@@ -215,6 +215,8 @@ public sealed class DropOldestParallelStrategy : ParallelExecutionStrategyBase
         }, CancellationToken.None);
 
         // Worker tasks: drain queue until completion and empty.
+        var workTimer = ParallelWorkTimer.Create(observabilityScope);
+
         var (outChannel, workers) = CreateWorkerTasks(
             reader,
             node,
@@ -223,6 +225,7 @@ public sealed class DropOldestParallelStrategy : ParallelExecutionStrategyBase
             metrics,
             effectiveDop,
             checkpoint,
+            workTimer,
             faultCts.Token,
             RecordFault);
 
@@ -234,6 +237,6 @@ public sealed class DropOldestParallelStrategy : ParallelExecutionStrategyBase
 
         return Task.FromResult<IDataStream<TOut>>(
             new DataStream<TOut>(CreateOutputEnumerable(outChannel, nodeId, context, metrics, currentActivity, observabilityScope, checkpoint,
-                cachedContext.LineageOutcomeWriter, cancellationToken)));
+                workTimer, cachedContext.LineageOutcomeWriter, cancellationToken)));
     }
 }

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Connectors.Mapping;
 
@@ -48,7 +49,10 @@ public static class RecordWriterPlan
         where TWriter : IFieldWriter
     {
         options ??= RecordShapeOptions.Default;
-        return (RecordWriterPlan<T, TWriter>)Cache.GetOrAdd((typeof(T), typeof(TWriter), options), static (_, o) => Compile<T, TWriter>(o), options);
+        var collectible = typeof(T).IsCollectible || typeof(TWriter).IsCollectible || options.IsCollectible;
+
+        return (RecordWriterPlan<T, TWriter>)CollectibleAwareCache.GetOrAdd(
+            Cache, (typeof(T), typeof(TWriter), options), collectible, static (_, o) => Compile<T, TWriter>(o), options);
     }
 
     private static RecordWriterPlan<T, TWriter> Compile<T, TWriter>(RecordShapeOptions options)
@@ -61,17 +65,13 @@ public static class RecordWriterPlan
 
         if (shape.IsScalar)
         {
-            var scalar = Expression.Call(writer, writeValue.MakeGenericMethod(typeof(T)), Expression.Constant(0), item);
+            var scalar = FieldAccess.Write(writer, writeValue, typeof(T), 0, item);
             return new RecordWriterPlan<T, TWriter>([options.Naming.ConvertName("Value")], true, Expression.Lambda<Action<TWriter, T>>(scalar, writer, item).Compile());
         }
 
         var members = shape.Members.Where(m => m.CanRead).ToList();
 
-        var writes = members.Select((m, ordinal) => (Expression)Expression.Call(
-            writer,
-            writeValue.MakeGenericMethod(m.Type),
-            Expression.Constant(ordinal),
-            Expression.MakeMemberAccess(item, m.Member)));
+        var writes = members.Select((m, ordinal) => FieldAccess.Write(writer, writeValue, m.Type, ordinal, CollectibleAwareExpression.Member(item, m.Member)));
 
         Expression body = members.Count == 0
             ? Expression.Empty()

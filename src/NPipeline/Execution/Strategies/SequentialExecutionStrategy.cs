@@ -94,6 +94,7 @@ public sealed class SequentialExecutionStrategy : IResumableExecutionStrategy, I
             using var observabilityScope = context.NodeEnvironment.NodeExecutionScopeRegistry.BeginNodeScope(nodeId);
             var timedInput = NodeTimingDataStreamWrapper.WrapInputWait(input, observabilityScope);
             var observing = !ReferenceEquals(observabilityScope, NodeExecutionScopeRegistry.NullScope);
+            var outputBlock = new OutputBlockTimer(observabilityScope);
 
 #pragma warning disable CA2007
 
@@ -181,7 +182,9 @@ public sealed class SequentialExecutionStrategy : IResumableExecutionStrategy, I
                     // Track item emitted
                     observabilityScope.IncrementEmitted();
                     cached.LineageOutcomeWriter.ReportOutput(inputIndex);
+                    outputBlock.Start();
                     yield return output!;
+                    outputBlock.Stop();
                 }
 
                 // Reached once the consumer asks for the next item, so the item's output has been delivered. A skipped

@@ -9,6 +9,7 @@ using NPipeline.Connectors.Azure.CosmosDb.StorageProvider;
 using NPipeline.Connectors.Configuration;
 using NPipeline.Connectors.Database;
 using NPipeline.Connectors.Nodes;
+using NPipeline.Execution.Caching;
 using NPipeline.StorageProviders.Models;
 using NPipeline.Connectors.Mapping;
 
@@ -367,9 +368,9 @@ public class CosmosSourceNode<T> : DatabaseSourceNode<IDatabaseReader, T>
         var valueParam = Expression.Parameter(typeof(object), "value");
 
         var convertedValue = Expression.Convert(valueParam, property.PropertyType);
-        var setCall = Expression.Call(instanceParam, property.SetMethod!, convertedValue);
+        var assign = Expression.Assign(CollectibleAwareExpression.Member(instanceParam, property), convertedValue);
 
-        return Expression.Lambda<Action<T, object?>>(setCall, instanceParam, valueParam).Compile();
+        return Expression.Lambda<Action<T, object?>>(assign, instanceParam, valueParam).Compile();
     }
 
     private static Func<T> BuildCreateInstanceDelegate()

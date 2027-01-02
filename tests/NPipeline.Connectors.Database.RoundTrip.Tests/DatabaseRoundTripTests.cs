@@ -1,6 +1,7 @@
 using NPipeline.Connectors.Database.RoundTrip.Tests.Harnesses;
 using NPipeline.Connectors.Database.RoundTrip.Tests.Infrastructure;
 using NPipeline.Connectors.Database.RoundTrip.Tests.Models;
+using NPipeline.Tests.Common;
 
 namespace NPipeline.Connectors.Database.RoundTrip.Tests;
 
@@ -227,6 +228,19 @@ public abstract class DatabaseRoundTripTests(DatabaseHarness harness)
         await Harness.WriteAsync(table, [new PositionalRow(1, "ada")]);
 
         (await Harness.ReadAsync<PositionalRow>(Harness.SelectAll(table))).Should().Equal(new PositionalRow(1, "ada"));
+    }
+
+    [Theory]
+    [MemberData(nameof(WriteModes))]
+    public async Task A_plugin_assembly_unloads_after_a_round_trip(WriteMode mode)
+    {
+        if (!Harness.Supports(mode))
+            return;
+
+        var unloaded = await CollectiblePlugin.UnloadsAfterAsync(
+            typeof(PluginRoundTrip), nameof(PluginRoundTrip.RunAsync), Harness.Name, Harness.ConnectionString, mode.ToString());
+
+        unloaded.Should().BeTrue();
     }
 }
 

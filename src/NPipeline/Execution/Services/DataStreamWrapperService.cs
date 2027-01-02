@@ -6,7 +6,10 @@ using NPipeline.DataFlow.DataStreams;
 using NPipeline.DataFlow.Routing;
 using NPipeline.ErrorHandling;
 using NPipeline.Execution.Annotations;
+using NPipeline.Execution.Caching;
 using NPipeline.Graph;
+using NPipeline.Nodes;
+using NPipeline.Observability.Logging;
 using NPipeline.Pipeline;
 
 namespace NPipeline.Execution.Services;
@@ -32,13 +35,15 @@ public sealed class DataStreamWrapperService
     /// <param name="context">The pipeline context.</param>
     /// <param name="graph">The pipeline graph.</param>
     /// <param name="nodeId">The ID of the current node.</param>
+    /// <param name="nodeInstances">The run's node instances, which decide whether the node's edges can be bounded.</param>
     /// <returns>An optimized data pipe with counting and optional multicasting.</returns>
     public IDataStream WrapWithCountingAndBranching(
         IDataStream pipe,
         StatsCounter counter,
         PipelineContext context,
         PipelineGraph graph,
-        string nodeId)
+        string nodeId,
+        IReadOnlyDictionary<string, INode> nodeInstances)
     {
         // Precomputed once per graph shape; this used to scan the whole edge array per node.
         var outgoingEdges = GraphTopology.For(graph).OutgoingFrom(nodeId);
@@ -48,7 +53,7 @@ public sealed class DataStreamWrapperService
         var useConditionalRouting = isRouteNode && routeOptions is not null;
         var dataType = pipe.GetDataType();
 
-        var wrapper = WrapperCache.GetOrAdd(dataType, static t => IOptimizedWrapper.Create(t));
+        var wrapper = CollectibleAwareCache.GetOrAdd(WrapperCache, dataType, dataType.IsCollectible, static t => IOptimizedWrapper.Create(t));
         var origins = context.NodeEnvironment.FailureOrigins;
         Action<Exception> onFailure = ex => origins.Record(ex, nodeId);
 
@@ -59,26 +64,27 @@ public sealed class DataStreamWrapperService
         }
 
         // Branching or conditional routing needed - use combined counting + multicast wrappers
-        var options = GetBranchOptions(graph, nodeId);
+        var capacity = FanOutBuffering.ResolveCapacity(graph, nodeId, nodeInstances, out var outOfStepReader);
         var metrics = new BranchMetrics();
         context.NodeEnvironment.NodeExecutionScopeRegistry.SetRuntimeAnnotation(ExecutionAnnotationKeys.BranchMetricsForNode(nodeId), metrics);
 
         var logger = context.Observability.LoggerFactory.CreateLogger("CountingMulticastDataStream");
 
+        if (outOfStepReader is not null)
+        {
+            // A sub-pipeline runs once per item, so a warning from each of its runs would bury everything else.
+            var level = context.RunIdentity.IsNested
+                ? LogLevel.Debug
+                : LogLevel.Warning;
+
+            DataStreamLog.FanOutLeftUnbounded(logger, level, nodeId, outOfStepReader);
+        }
+
         if (useConditionalRouting)
-            return wrapper.WrapConditionalMulticast(pipe, counter, outgoingEdges, options, routeOptions!, metrics, logger, onFailure);
+            return wrapper.WrapConditionalMulticast(pipe, counter, outgoingEdges, capacity, routeOptions!, metrics, logger, onFailure);
 
-        return wrapper.WrapMulticast(pipe, counter, branchCount, options, metrics, outgoingEdges, logger, onFailure);
+        return wrapper.WrapMulticast(pipe, counter, branchCount, capacity, metrics, outgoingEdges, logger, onFailure);
     }
-
-    private static BranchOptions? GetBranchOptions(PipelineGraph graph, string nodeId) =>
-        graph.ExecutionOptions.NodeExecutionAnnotations?.TryGetValue(ExecutionAnnotationKeys.BranchOptionsForNode(nodeId), out var fo) == true &&
-        fo is BranchOptions f
-            ? f
-            : graph.ExecutionOptions.NodeExecutionAnnotations?.TryGetValue(ExecutionAnnotationKeys.GlobalBranchingCapacity, out var gcap) == true &&
-              gcap is int gc and > 0
-                ? new BranchOptions(gc)
-                : null;
 
     private static object? GetRouteOptions(PipelineGraph graph, string nodeId) =>
         graph.ExecutionOptions.NodeExecutionAnnotations?.TryGetValue(ExecutionAnnotationKeys.RouteOptionsForNode(nodeId), out var routeOptions) == true
@@ -94,7 +100,7 @@ public sealed class DataStreamWrapperService
             IDataStream pipe,
             StatsCounter counter,
             int subscribers,
-            BranchOptions? options,
+            int? perSubscriberBuffer,
             BranchMetrics metrics,
             IReadOnlyList<Edge> outgoingEdges,
             ILogger logger,
@@ -104,7 +110,7 @@ public sealed class DataStreamWrapperService
             IDataStream pipe,
             StatsCounter counter,
             IReadOnlyList<Edge> outgoingEdges,
-            BranchOptions? options,
+            int? perSubscriberBuffer,
             object routeOptions,
             BranchMetrics metrics,
             ILogger logger,
@@ -129,14 +135,14 @@ public sealed class DataStreamWrapperService
             IDataStream pipe,
             StatsCounter counter,
             int subscribers,
-            BranchOptions? options,
+            int? perSubscriberBuffer,
             BranchMetrics metrics,
             IReadOnlyList<Edge> outgoingEdges,
             ILogger logger,
             Action<Exception> onFailure)
         {
             var typed = (IDataStream<T>)pipe;
-            return new CountingMulticastDataStream<T>(typed, counter, subscribers, options?.PerSubscriberBufferCapacity, metrics, outgoingEdges, logger,
+            return new CountingMulticastDataStream<T>(typed, counter, subscribers, perSubscriberBuffer, metrics, outgoingEdges, logger,
                 onFailure);
         }
 
@@ -144,7 +150,7 @@ public sealed class DataStreamWrapperService
             IDataStream pipe,
             StatsCounter counter,
             IReadOnlyList<Edge> outgoingEdges,
-            BranchOptions? options,
+            int? perSubscriberBuffer,
             object routeOptions,
             BranchMetrics metrics,
             ILogger logger,
@@ -166,7 +172,7 @@ public sealed class DataStreamWrapperService
                 typed,
                 counter,
                 outgoingEdges,
-                options?.PerSubscriberBufferCapacity,
+                perSubscriberBuffer,
                 typedRouteOptions,
                 metrics,
                 logger,

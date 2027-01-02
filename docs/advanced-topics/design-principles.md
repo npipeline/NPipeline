@@ -76,7 +76,7 @@ New behavior is added by implementing interfaces (`IExecutionStrategy`, `IResili
 
 Pipeline definition (`PipelineBuilder`) is separate from pipeline execution (`PipelineRunner`). The builder produces an immutable `PipelineGraph`; the runner executes it.
 
-**Why:** This separation enables execution plan caching (same graph, different runs), graph validation before execution, and potential future features like graph serialization or visualization.
+**Why:** This separation enables graph caching (same graph, different runs), graph validation before execution, and potential future features like graph serialization or visualization.
 
 **Implication for contributors:** Don't mix construction logic with execution logic. The builder should never depend on execution classes, and execution code should only read from the immutable graph.
 

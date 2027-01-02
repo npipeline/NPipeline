@@ -4,6 +4,7 @@ using System.Data.Common;
 using System.Linq.Expressions;
 using System.Reflection;
 using NPipeline.Connectors.Mapping;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Connectors.Sql;
 
@@ -98,7 +99,8 @@ public sealed class SqlWritePlan<T>
 
     /// <summary>The plan for <typeparamref name="T" /> under <paramref name="options" />, built once.</summary>
 #pragma warning disable CA1000 // The plan is per type, so its cache is too.
-    public static SqlWritePlan<T> For(RecordShapeOptions options) => Cache.GetOrAdd(options, static o => new SqlWritePlan<T>(o));
+    public static SqlWritePlan<T> For(RecordShapeOptions options) =>
+        CollectibleAwareCache.GetOrAdd(Cache, options, options.IsCollectible, static o => new SqlWritePlan<T>(o));
 #pragma warning restore CA1000
 
     /// <summary>Writes <paramref name="item" />'s values into <paramref name="values" />, which must have one slot per column.</summary>

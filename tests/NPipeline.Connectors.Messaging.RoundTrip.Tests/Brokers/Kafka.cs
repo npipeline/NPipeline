@@ -13,6 +13,8 @@ public sealed class KafkaHarness(string bootstrapServers) : MessagingHarness
 {
     public override string Name => "Kafka";
 
+    public override object[] Connection => [bootstrapServers];
+
     public override bool RemovesSettledMessages => false;
 
     public string BootstrapServers => bootstrapServers;

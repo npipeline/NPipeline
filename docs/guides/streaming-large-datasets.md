@@ -77,7 +77,7 @@ NPipeline provides several stream types, each with different memory characterist
 |--------|--------|------------|----------|
 | `DataStream<T>` | Constant | No (forward-only) | Default: lazy streaming |
 | `InMemoryDataStream<T>` | O(n) | Yes | Small, bounded reference data |
-| Multicast (fan-out) streams | Unbounded by default; bounded with `BranchOptions` | N/A | Branching to multiple consumers |
+| Multicast (fan-out) streams | Up to 1,024 items per branch by default; see [Buffering and backpressure](branching-and-merging.md#buffering-and-backpressure) | N/A | Branching to multiple consumers |
 
 ### Forward-Only Streams
 

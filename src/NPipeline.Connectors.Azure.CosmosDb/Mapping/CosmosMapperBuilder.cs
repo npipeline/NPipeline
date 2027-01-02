@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using NPipeline.Connectors.Attributes;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Connectors.Azure.CosmosDb.Mapping;
 
@@ -71,15 +72,12 @@ internal static class CosmosMapperBuilder
             var defaultValue = Expression.Default(propertyType);
             var genericGetMethod = getMethod.MakeGenericMethod(propertyType);
 
-            var valueExpr = Expression.Call(
-                rowParam,
-                genericGetMethod,
-                Expression.Constant(columnName),
-                defaultValue);
+            // Expression.Call can keep a plugin's type loaded (see CollectibleAwareCache), so call through a delegate.
+            Expression valueExpr = propertyType.IsCollectible
+                ? Expression.Invoke(GetValueDelegate(propertyType), rowParam, Expression.Constant(columnName), defaultValue)
+                : Expression.Call(rowParam, genericGetMethod, Expression.Constant(columnName), defaultValue);
 
-            // Set the property
-            var setProperty = Expression.Call(instanceVar, property.SetMethod!, valueExpr);
-            bindings.Add(setProperty);
+            bindings.Add(Expression.Assign(CollectibleAwareExpression.Member(instanceVar, property), valueExpr));
         }
 
         var body = Expression.Block(
@@ -88,4 +86,13 @@ internal static class CosmosMapperBuilder
 
         return Expression.Lambda<Func<CosmosRow, T>>(body, rowParam).Compile();
     }
+
+    private static ConstantExpression GetValueDelegate(Type type) =>
+        Expression.Constant(typeof(CosmosMapperBuilder)
+            .GetMethod(nameof(GetValue), BindingFlags.NonPublic | BindingFlags.Static)!
+            .MakeGenericMethod(type)
+            .CreateDelegate(typeof(Func<,,,>).MakeGenericType(typeof(CosmosRow), typeof(string), type, type)));
+
+    // Static, because a delegate can't be created over an instance's generic method without the instance.
+    private static TValue GetValue<TValue>(CosmosRow row, string name, TValue defaultValue) => row.Get(name, defaultValue);
 }

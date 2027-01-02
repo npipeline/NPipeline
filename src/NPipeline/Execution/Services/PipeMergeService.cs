@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using System.Linq.Expressions;
+using System.Reflection;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
 using NPipeline.Execution.Caching;
@@ -13,8 +13,12 @@ namespace NPipeline.Execution.Services;
 /// </summary>
 public sealed class PipeMergeService(IMergeStrategySelector strategySelector) : IPipeMergeService
 {
-    private static readonly ConcurrentDictionary<(Type DataType, MergeType MergeType),
-        Func<IMergeStrategySelector, IEnumerable<IDataStream>, int?, CancellationToken, IDataStream>> MergeDelegateCache = new();
+    // The strategy selector is a parameter of the delegate, so the cache never holds a scoped instance.
+    private static readonly ConcurrentDictionary<Type,
+        Func<IMergeStrategySelector, IEnumerable<IDataStream>, MergeType, int?, CancellationToken, IDataStream>> MergeDelegateCache = new();
+
+    private static readonly MethodInfo MergeTypedGenericMethod = typeof(PipeMergeService)
+        .GetMethod(nameof(MergeTyped), BindingFlags.NonPublic | BindingFlags.Static)!;
 
     /// <inheritdoc />
     /// <remarks>
@@ -74,11 +78,11 @@ public sealed class PipeMergeService(IMergeStrategySelector strategySelector) : 
         var dataType = ResolveMergeDataType(nodeDef, materializedInputPipes);
         var mergeType = nodeDef.MergeStrategy ?? MergeType.Interleave;
 
-        var cacheKey = (DataType: dataType, MergeType: mergeType);
+        var merge = CollectibleAwareCache.GetOrAdd(MergeDelegateCache, dataType, dataType.IsCollectible,
+            static type => MergeTypedGenericMethod.MakeGenericMethod(type)
+                .CreateDelegate<Func<IMergeStrategySelector, IEnumerable<IDataStream>, MergeType, int?, CancellationToken, IDataStream>>());
 
-        var mergeDelegate = CollectibleAwareCache.GetOrAdd(MergeDelegateCache, cacheKey, dataType.IsCollectible,
-            static k => BuildMergeDelegate(k.DataType, k.MergeType));
-        return Task.FromResult(mergeDelegate(strategySelector, materializedInputPipes, mergeCapacity, cancellationToken));
+        return Task.FromResult(merge(strategySelector, materializedInputPipes, mergeType, mergeCapacity, cancellationToken));
     }
 
     private static Type ResolveMergeDataType(NodeDefinition nodeDef, IReadOnlyList<IDataStream> inputPipes)
@@ -100,64 +104,14 @@ public sealed class PipeMergeService(IMergeStrategySelector strategySelector) : 
         return distinctRuntimeTypes[0];
     }
 
-    /// <summary>
-    ///     Builds a compiled delegate that merges data pipes of the specified type using the given merge strategy.
-    /// </summary>
-    /// <remarks>
-    ///     This method uses expression trees to dynamically generate code that:
-    ///     1. Casts input pipes to the expected IDataStream&lt;T&gt; type
-    ///     2. Invokes the appropriate merge strategy's Merge method
-    ///     The generated delegate is cached to avoid repeated compilation overhead. Only type-shaped code is cached;
-    ///     the strategy selector is a delegate parameter, so the cache never captures a scoped instance.
-    /// </remarks>
-    /// <param name="dataType">The expected data type for the merge operation.</param>
-    /// <param name="mergeType">The merge strategy to use (Interleave, Concatenate, etc.).</param>
-    /// <returns>A compiled delegate that performs the merge operation.</returns>
-    private static Func<IMergeStrategySelector, IEnumerable<IDataStream>, int?, CancellationToken, IDataStream> BuildMergeDelegate(
-        Type dataType,
-        MergeType mergeType)
+    private static IDataStream MergeTyped<T>(
+        IMergeStrategySelector selector,
+        IEnumerable<IDataStream> pipes,
+        MergeType mergeType,
+        int? capacity,
+        CancellationToken cancellationToken)
     {
-        // Define delegate parameters
-        var selectorParam = Expression.Parameter(typeof(IMergeStrategySelector), "selector");
-        var pipesParam = Expression.Parameter(typeof(IEnumerable<IDataStream>), "pipes");
-        var capacityParam = Expression.Parameter(typeof(int?), "capacity");
-        var ctParam = Expression.Parameter(typeof(CancellationToken), "ct");
-
-        // Step 1: Get the merge strategy from the selector
-        var getStrategyMethod = typeof(IMergeStrategySelector).GetMethod(nameof(IMergeStrategySelector.GetStrategy))!;
-        var getStrategyCall = Expression.Call(selectorParam, getStrategyMethod, Expression.Constant(dataType), Expression.Constant(mergeType));
-
-        // Step 2: Prepare variable for typed pipes (IEnumerable<IDataStream<T>>)
-        var typedStreamType = typeof(IDataStream<>).MakeGenericType(dataType);
-        var typedPipesType = typeof(IEnumerable<>).MakeGenericType(typedStreamType);
-        var typedPipesVar = Expression.Variable(typedPipesType, "typedPipes");
-
-        // Step 3: Cast pipes to the correct generic type
-        // typedPipes = pipesParam.Cast<IDataStream<T>>()
-        var castMethod = typeof(Enumerable).GetMethods().First(m => m.Name == nameof(Enumerable.Cast) && m.IsGenericMethod)
-            .MakeGenericMethod(typedStreamType);
-
-        var castCall = Expression.Call(castMethod, pipesParam);
-        var assignTypedPipes = Expression.Assign(typedPipesVar, castCall);
-
-        // Step 4: Call the merge strategy's Merge method
-        // strategy.Merge(typedPipes, capacity, cancellationToken)
-        var mergeMethod = typeof(IMergeStrategy<>).MakeGenericType(dataType).GetMethod(nameof(IMergeStrategy<object>.Merge),
-            [typedPipesType, typeof(int?), typeof(CancellationToken)])!;
-
-        var mergeCall = Expression.Call(Expression.Convert(getStrategyCall, typeof(IMergeStrategy<>).MakeGenericType(dataType)), mergeMethod, typedPipesVar,
-            capacityParam, ctParam);
-
-        // Step 5: Build the final expression block
-        var block = Expression.Block(
-            [typedPipesVar],
-            assignTypedPipes,
-            mergeCall
-        );
-
-        // Step 6: Compile and return the delegate
-        var lambda = Expression.Lambda<Func<IMergeStrategySelector, IEnumerable<IDataStream>, int?, CancellationToken, IDataStream>>(block,
-            selectorParam, pipesParam, capacityParam, ctParam);
-        return lambda.Compile();
+        var strategy = (IMergeStrategy<T>)selector.GetStrategy(typeof(T), mergeType);
+        return strategy.Merge(pipes.Cast<IDataStream<T>>(), capacity, cancellationToken);
     }
 }

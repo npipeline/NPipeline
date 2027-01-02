@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
 using NPipeline.Attributes.Nodes;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Pipeline.Internals;
 
@@ -24,13 +25,16 @@ internal static class JoinKeySelectorRegistry
     /// </summary>
     /// <remarks>
     ///     Uses Type object as key for O(1) lookup and to avoid string allocation or null-for-generic-nested edge cases.
+    ///     A node type from a collectible assembly is not registered, as the entry would keep its assembly loaded.
+    ///     <c>BaseJoinNode</c> then compiles the selectors itself.
     /// </remarks>
     public static void Register(
         Type joinNodeType,
         Delegate selector1,
         Delegate selector2)
     {
-        _cache.TryAdd(joinNodeType, (selector1, selector2));
+        if (!joinNodeType.IsCollectible)
+            _ = _cache.TryAdd(joinNodeType, (selector1, selector2));
     }
 
     /// <summary>
@@ -112,7 +116,7 @@ internal static class JoinKeySelectorRegistry
                     $"The property '{propertyInfo.Name}' on type '{inputType.Name}' is of type '{propertyInfo.PropertyType.Name}', but the join key type is '{keyType.Name}'.");
             }
 
-            keyExpression = Expression.Property(typedItem, propertyInfo);
+            keyExpression = CollectibleAwareExpression.Member(typedItem, propertyInfo);
         }
         else
         {
@@ -136,7 +140,7 @@ internal static class JoinKeySelectorRegistry
                     }
                 }
 
-                var propertyAccessors = propertyInfos.Select(p => (Expression)Expression.Property(typedItem, p!)).ToArray();
+                var propertyAccessors = propertyInfos.Select(p => (Expression)CollectibleAwareExpression.Member(typedItem, p!)).ToArray();
                 var tupleConstructor = keyType.GetConstructor(tupleTypes);
 
                 if (tupleConstructor == null)

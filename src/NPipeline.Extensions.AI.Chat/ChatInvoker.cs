@@ -1,17 +1,20 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
+using NPipeline.Execution.Caching;
 using NPipeline.Extensions.AI.Chat.Exceptions;
 
 namespace NPipeline.Extensions.AI.Chat;
 
 internal static class ChatInvoker
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly CollectibleAwareSerializerOptions ResponseOptions = new(new JsonSerializerOptions
     {
         PropertyNameCaseInsensitive = true,
         NumberHandling = JsonNumberHandling.AllowReadingFromString,
-    };
+    });
+
+    private static readonly CollectibleAwareSerializerOptions SchemaOptions = new(AIJsonUtilities.DefaultOptions);
 
     internal static async Task<TOut> InvokeTransformAsync<TIn, TOut>(
         IChatClient chatClient,
@@ -160,7 +163,7 @@ internal static class ChatInvoker
 
         try
         {
-            var result = JsonSerializer.Deserialize<T>(rawText, JsonOptions);
+            var result = JsonSerializer.Deserialize<T>(rawText, ResponseOptions.For(typeof(T)));
 
             if (result is null)
             {
@@ -186,7 +189,7 @@ internal static class ChatInvoker
                 try
                 {
                     var wrappedWrapper = $"{{\"Items\":{rawText}}}";
-                    var retryResult = JsonSerializer.Deserialize<T>(wrappedWrapper, JsonOptions);
+                    var retryResult = JsonSerializer.Deserialize<T>(wrappedWrapper, ResponseOptions.For(typeof(T)));
 
                     if (retryResult is not null)
                         return retryResult;
@@ -205,7 +208,7 @@ internal static class ChatInvoker
                 try
                 {
                     var wrapped = $"[{rawText}]";
-                    var retryResult = JsonSerializer.Deserialize<T>(wrapped, JsonOptions);
+                    var retryResult = JsonSerializer.Deserialize<T>(wrapped, ResponseOptions.For(typeof(T)));
 
                     if (retryResult is not null)
                         return retryResult;
@@ -313,7 +316,7 @@ internal static class ChatInvoker
             temperature,
             maxOutputTokens,
             useNativeStructuredOutput,
-            ChatResponseFormat.ForJsonSchema<BatchResponseWrapper<TElement>>(),
+            ChatResponseFormat.ForJsonSchema<BatchResponseWrapper<TElement>>(SchemaOptions.For(typeof(TElement))),
             configureOptions);
 
     private static ChatOptions BuildChatOptionsCore(

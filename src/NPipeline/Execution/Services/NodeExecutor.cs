@@ -40,7 +40,7 @@ public sealed class NodeExecutor(
         return plan.Kind switch
         {
             NodeKind.Source or NodeKind.CompositeInput when plan.ExecuteSource is not null =>
-                ExecuteSourcePlanAsync(plan, graph, context, nodeOutputs, instance),
+                ExecuteSourcePlanAsync(plan, graph, context, nodeOutputs, nodeInstances, instance),
 
             NodeKind.Transform or NodeKind.StreamTransform or NodeKind.Tap or NodeKind.Branch or NodeKind.Route
                 or NodeKind.Lookup or NodeKind.Composite or NodeKind.Batch when plan.ExecuteTransform is not null =>
@@ -63,6 +63,7 @@ public sealed class NodeExecutor(
         PipelineGraph graph,
         PipelineContext context,
         IDictionary<string, IDataStream?> nodeOutputs,
+        IReadOnlyDictionary<string, INode> nodeInstances,
         INode instance)
     {
         IDataStream output;
@@ -83,7 +84,7 @@ public sealed class NodeExecutor(
                 graph.Lineage.LineageOptions);
 
         var counter = context.Observability.ProcessedItemsCounter;
-        output = dataStreamWrapperService.WrapWithCountingAndBranching(output, counter, context, graph, plan.NodeId);
+        output = dataStreamWrapperService.WrapWithCountingAndBranching(output, counter, context, graph, plan.NodeId, nodeInstances);
         context.RegisterForDisposal(output);
         nodeOutputs[plan.NodeId] = output;
     }
@@ -138,7 +139,7 @@ public sealed class NodeExecutor(
         }
 
         var counter = context.Observability.ProcessedItemsCounter;
-        transformed = dataStreamWrapperService.WrapWithCountingAndBranching(transformed, counter, context, graph, plan.NodeId);
+        transformed = dataStreamWrapperService.WrapWithCountingAndBranching(transformed, counter, context, graph, plan.NodeId, nodeInstances);
         var disposable = transformed as IAsyncDisposable;
         context.RegisterForDisposal(disposable);
 
@@ -178,6 +179,8 @@ public sealed class NodeExecutor(
             var (unwrappedInput, inputLineageContext) = lineage.PrepareInputWithLineageContext(merged, context.CancellationToken);
             context.RegisterForDisposal(unwrappedInput as IAsyncDisposable ?? merged);
 
+            unwrappedInput = NodeTimingDataStreamWrapper.WrapInputWait(unwrappedInput, observabilityScope);
+
             var rawOutput = await plan.ExecuteJoin!(instance, [unwrappedInput], context, context.CancellationToken).ConfigureAwait(false);
             var expectedOut = nodeDef.OutputType ?? rawOutput.GetDataType();
 
@@ -197,6 +200,7 @@ public sealed class NodeExecutor(
         }
         else
         {
+            merged = NodeTimingDataStreamWrapper.WrapInputWait(merged, observabilityScope);
             output = await plan.ExecuteJoin!(instance, [merged], context, context.CancellationToken).ConfigureAwait(false);
 
             // Ensure typed output if delegate returned an untyped/object pipe
@@ -215,7 +219,7 @@ public sealed class NodeExecutor(
         output = NodeItemCounting.Wrap(output, observabilityScope, NodeItemCount.Emitted, ownsScope: true);
 
         var counter = context.Observability.ProcessedItemsCounter;
-        output = dataStreamWrapperService.WrapWithCountingAndBranching(output, counter, context, graph, plan.NodeId);
+        output = dataStreamWrapperService.WrapWithCountingAndBranching(output, counter, context, graph, plan.NodeId, nodeInstances);
         var disposable = output as IAsyncDisposable;
         context.RegisterForDisposal(disposable);
 
@@ -248,6 +252,7 @@ public sealed class NodeExecutor(
             var (unwrappedInput, inputLineageContext) = lineage.PrepareInputWithLineageContext(input, context.CancellationToken);
             context.RegisterForDisposal(unwrappedInput as IAsyncDisposable ?? input);
 
+            unwrappedInput = NodeTimingDataStreamWrapper.WrapInputWait(unwrappedInput, observabilityScope);
             output = await plan.ExecuteAggregate!(instance, unwrappedInput, context, context.CancellationToken).ConfigureAwait(false);
 
             // Adapt aggregate output to declared OutputType prior to lineage wrapping so sinks get strongly typed pipes.
@@ -267,6 +272,7 @@ public sealed class NodeExecutor(
         }
         else
         {
+            input = NodeTimingDataStreamWrapper.WrapInputWait(input, observabilityScope);
             output = await plan.ExecuteAggregate!(instance, input, context, context.CancellationToken).ConfigureAwait(false);
 
             // Ensure output pipe matches declared result type for downstream strict casting (e.g., SinkNode<T>).
@@ -285,7 +291,7 @@ public sealed class NodeExecutor(
         output = NodeItemCounting.Wrap(output, observabilityScope, NodeItemCount.Emitted, ownsScope: true);
 
         var counter = context.Observability.ProcessedItemsCounter;
-        output = dataStreamWrapperService.WrapWithCountingAndBranching(output, counter, context, graph, plan.NodeId);
+        output = dataStreamWrapperService.WrapWithCountingAndBranching(output, counter, context, graph, plan.NodeId, nodeInstances);
         context.RegisterForDisposal(output as IAsyncDisposable ?? input);
         nodeOutputs[plan.NodeId] = output;
     }

@@ -230,6 +230,10 @@ internal static partial class DataStreamLog
 {
     [LoggerMessage(1, LogLevel.Warning, "Multicast pump for stream '{StreamName}' did not shut down within {Timeout} after disposal cancelled it")]
     public static partial void MulticastPumpShutdownTimedOut(ILogger logger, string streamName, TimeSpan timeout);
+
+    [LoggerMessage(EventId = 2, Message =
+        "Node '{NodeId}' feeds several nodes through unbounded buffers, because downstream node '{ReaderId}' may leave one of them unread while it waits for another, and a full buffer would then hang the run. If that can't happen in this pipeline, set a capacity with WithBranchOptions")]
+    public static partial void FanOutLeftUnbounded(ILogger logger, LogLevel level, string nodeId, string readerId);
 }
 
 /// <summary>

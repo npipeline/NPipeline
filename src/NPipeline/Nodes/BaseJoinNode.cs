@@ -2,6 +2,8 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using NPipeline.Attributes.Nodes;
+using NPipeline.Execution;
+using NPipeline.Execution.Caching;
 using NPipeline.Pipeline;
 using NPipeline.Pipeline.Internals;
 
@@ -18,7 +20,7 @@ namespace NPipeline.Nodes;
 /// <typeparam name="TIn1">The type of the data from the first input stream.</typeparam>
 /// <typeparam name="TIn2">The type of the data from the second input stream.</typeparam>
 /// <typeparam name="TOut">The type of the output data after the join.</typeparam>
-public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> : IJoinNode where TKey : notnull
+public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> : IJoinNode, IReadsInputLazily where TKey : notnull
 {
     private static readonly Lazy<FallbackProjection<TIn1>> _leftFallbackProjection = new(() =>
         BuildFallbackProjection<TIn1>("left", nameof(CreateOutputFromLeft)), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -158,7 +160,7 @@ public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> : IJoinNode where TKe
                     $"The property '{propertyInfo.Name}' on type '{typeof(T).Name}' is of type '{propertyInfo.PropertyType.Name}', but the join key type TKey is '{typeof(TKey).Name}'.");
             }
 
-            var propertyAccess = Expression.Property(itemParameter, propertyInfo);
+            var propertyAccess = CollectibleAwareExpression.Member(itemParameter, propertyInfo);
             var castToKeyType = Expression.Convert(propertyAccess, typeof(TKey));
             return Expression.Lambda<Func<T, TKey>>(castToKeyType, itemParameter).Compile();
         }
@@ -182,7 +184,7 @@ public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> : IJoinNode where TKe
             }
         }
 
-        var propertyAccessors = propertyInfos.Select(p => Expression.Property(itemParameter, p!)).ToArray<Expression>();
+        var propertyAccessors = propertyInfos.Select(p => CollectibleAwareExpression.Member(itemParameter, p!)).ToArray<Expression>();
         var tupleConstructor = typeof(TKey).GetConstructor(tupleTypes);
 
         if (tupleConstructor is null)
@@ -317,7 +319,7 @@ public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> : IJoinNode where TKe
             if (sourceMembers.TryGetValue(property.Name, out var member) &&
                 TryConvert(member.CreateAccess(sourceParameter), property.PropertyType, out var valueExpression))
             {
-                assignments.Add(Expression.Assign(Expression.Property(targetVariable, property), valueExpression));
+                assignments.Add(Expression.Assign(CollectibleAwareExpression.Member(targetVariable, property), valueExpression));
                 assignedCount++;
             }
         }
@@ -404,7 +406,7 @@ public abstract class BaseJoinNode<TKey, TIn1, TIn2, TOut> : IJoinNode where TKe
         public Expression CreateAccess(ParameterExpression sourceParameter)
         {
             if (_property is not null)
-                return Expression.Property(sourceParameter, _property);
+                return CollectibleAwareExpression.Member(sourceParameter, _property);
 
             return Expression.Field(sourceParameter, _field!);
         }

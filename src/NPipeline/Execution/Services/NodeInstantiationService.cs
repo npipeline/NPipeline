@@ -21,14 +21,11 @@ public sealed class NodeInstantiationService : INodeInstantiationService
     private static readonly MethodInfo AdaptOutputPipeGenericMethod = typeof(NodeInstantiationService)
         .GetMethod(nameof(AdaptOutputPipe), BindingFlags.NonPublic | BindingFlags.Static)!;
 
-    private static readonly MethodInfo UpcastTaskGenericMethod = typeof(NodeInstantiationService)
-        .GetMethod(nameof(UpcastTask), BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static readonly MethodInfo ExecuteTransformGenericMethod = typeof(NodeInstantiationService)
+        .GetMethod(nameof(ExecuteTransform), BindingFlags.NonPublic | BindingFlags.Static)!;
 
-    private static readonly MethodInfo CoerceExecutionStrategyMethod = typeof(NodeInstantiationService)
-        .GetMethod(nameof(CoerceExecutionStrategy), BindingFlags.NonPublic | BindingFlags.Static)!;
-
-    private static readonly MethodInfo CoerceStreamExecutionStrategyMethod = typeof(NodeInstantiationService)
-        .GetMethod(nameof(CoerceStreamExecutionStrategy), BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static readonly MethodInfo ExecuteStreamTransformGenericMethod = typeof(NodeInstantiationService)
+        .GetMethod(nameof(ExecuteStreamTransform), BindingFlags.NonPublic | BindingFlags.Static)!;
 
     // These delegates depend only on node kind and input/output types, so they are cached process-wide. The node
     // instance and (for sources, sinks and adapters) the node id are passed at invocation time, never captured.
@@ -38,10 +35,10 @@ public sealed class NodeInstantiationService : INodeInstantiationService
 
     private static readonly ConcurrentDictionary<Type, Func<IDataStream, string, IDataStream>> OutputAdapters = new();
 
-    private static readonly ConcurrentDictionary<(Type In, Type Out, Type Strategy, Type Node), Func<INode, IExecutionStrategy, IDataStream, PipelineContext, string, CancellationToken, Task<IDataStream>>> StrategyDelegates = new();
+    private static readonly ConcurrentDictionary<(Type In, Type Out, MethodInfo Execute), Func<INode, IExecutionStrategy, IDataStream, PipelineContext, string, CancellationToken, Task<IDataStream>>> StrategyDelegates = new();
 
     /// <summary>
-    ///     Number of compiled expression delegates produced. Test-only; a second <c>BuildPlans</c> call for the same
+    ///     Number of delegates built. Test-only; a second <c>BuildPlans</c> call for the same
     ///     graph shape must not increase it.
     /// </summary>
     internal static int CompilationCount;
@@ -58,6 +55,14 @@ public sealed class NodeInstantiationService : INodeInstantiationService
 
         foreach (var def in graph.Nodes)
         {
+            if (def.CreateInstance is { } createInstance && !graph.PreconfiguredNodeInstances.ContainsKey(def.Id))
+            {
+                var created = createInstance();
+                nodeInstances.Add(def.Id, created);
+                _ = ownedInstances.Add(created);
+                continue;
+            }
+
             var instance = nodeFactory.Create(def, graph);
             nodeInstances.Add(def.Id, instance);
 
@@ -168,10 +173,7 @@ public sealed class NodeInstantiationService : INodeInstantiationService
             def.Id,
             inType,
             outType,
-            typeof(IExecutionStrategy),
-            nameof(IExecutionStrategy.ExecuteAsync),
-            CoerceExecutionStrategyMethod,
-            typeof(ITransformNode<,>));
+            ExecuteTransformGenericMethod);
     }
 
     private static Func<INode, IExecutionStrategy, IDataStream, PipelineContext, CancellationToken, Task<IDataStream>> BuildStreamTransformDelegate(
@@ -189,10 +191,7 @@ public sealed class NodeInstantiationService : INodeInstantiationService
             def.Id,
             inType,
             outType,
-            typeof(IStreamExecutionStrategy),
-            nameof(IStreamExecutionStrategy.ExecuteAsync),
-            CoerceStreamExecutionStrategyMethod,
-            typeof(IStreamTransformNode<,>));
+            ExecuteStreamTransformGenericMethod);
     }
 
     /// <summary>
@@ -200,68 +199,52 @@ public sealed class NodeInstantiationService : INodeInstantiationService
     /// </summary>
     /// <remarks>
     ///     Neither the node nor its strategy is captured: both arrive as parameters on each call, which is what makes
-    ///     the compiled delegate safe to cache across runs. The node id is folded into a per-node closure around the
+    ///     the delegate safe to cache across runs. The node id is folded into a per-node closure around the
     ///     process-wide delegate so that the cache is keyed only by types.
     /// </remarks>
     private static Func<INode, IExecutionStrategy, IDataStream, PipelineContext, CancellationToken, Task<IDataStream>> BuildStrategyDelegate(
         string nodeId,
         Type inType,
         Type outType,
-        Type strategyInterface,
-        string executeMethodName,
-        MethodInfo strategyCoercion,
-        Type nodeInterfaceDefinition)
+        MethodInfo executeMethod)
     {
-        (Type In, Type Out, Type Strategy, Type Node) cacheKey = (inType, outType, strategyInterface, nodeInterfaceDefinition);
-        var cached = CollectibleAwareCache.GetOrAdd(StrategyDelegates, cacheKey,
+        var cached = CollectibleAwareCache.GetOrAdd(StrategyDelegates, (In: inType, Out: outType, Execute: executeMethod),
             inType.IsCollectible || outType.IsCollectible,
-            static (key, arg) => CompileStrategyDelegate(key.In, key.Out, key.Strategy, arg.executeMethodName,
-                arg.strategyCoercion, key.Node),
-            (executeMethodName, strategyCoercion));
+            static key => CreateStrategyDelegate(key.In, key.Out, key.Execute));
 
         return (node, strategy, pipe, ctx, ct) => cached(node, strategy, pipe, ctx, nodeId, ct);
     }
 
-    private static Func<INode, IExecutionStrategy, IDataStream, PipelineContext, string, CancellationToken, Task<IDataStream>> CompileStrategyDelegate(
+    private static Func<INode, IExecutionStrategy, IDataStream, PipelineContext, string, CancellationToken, Task<IDataStream>> CreateStrategyDelegate(
         Type inType,
         Type outType,
-        Type strategyInterface,
-        string executeMethodName,
-        MethodInfo strategyCoercion,
-        Type nodeInterfaceDefinition)
+        MethodInfo executeMethod)
     {
         _ = Interlocked.Increment(ref CompilationCount);
 
-        var execMethod = strategyInterface.GetMethod(executeMethodName) ??
-                         throw new InvalidOperationException($"Could not find '{executeMethodName}' on {strategyInterface.Name}.");
-
-        var closedExec = execMethod.MakeGenericMethod(inType, outType);
-
-        var nodeParam = Expression.Parameter(typeof(INode), "node");
-        var strategyParam = Expression.Parameter(typeof(IExecutionStrategy), "strategy");
-        var pipeParam = Expression.Parameter(typeof(IDataStream), "pipe");
-        var ctxParam = Expression.Parameter(typeof(PipelineContext), "ctx");
-        var nodeIdParam = Expression.Parameter(typeof(string), "nodeId");
-        var ctParam = Expression.Parameter(typeof(CancellationToken), "ct");
-
-        var typedInputInterface = typeof(IDataStream<>).MakeGenericType(inType);
-        var castInput = Expression.Convert(pipeParam, typedInputInterface);
-        var typedNodeInterface = nodeInterfaceDefinition.MakeGenericType(inType, outType);
-        var castNode = Expression.Convert(nodeParam, typedNodeInterface);
-        var strategyExpr = Expression.Call(strategyCoercion, strategyParam, nodeParam, nodeIdParam);
-
-        var call = Expression.Call(strategyExpr, closedExec, castInput, castNode, ctxParam, nodeIdParam, ctParam);
-        var upcastCall = Expression.Call(UpcastTaskGenericMethod.MakeGenericMethod(outType), call);
-
-        return Expression.Lambda<Func<INode, IExecutionStrategy, IDataStream, PipelineContext, string, CancellationToken, Task<IDataStream>>>(
-            upcastCall,
-            nodeParam,
-            strategyParam,
-            pipeParam,
-            ctxParam,
-            nodeIdParam,
-            ctParam).Compile();
+        return executeMethod.MakeGenericMethod(inType, outType)
+            .CreateDelegate<Func<INode, IExecutionStrategy, IDataStream, PipelineContext, string, CancellationToken, Task<IDataStream>>>();
     }
+
+    private static Task<IDataStream> ExecuteTransform<TIn, TOut>(
+        INode node,
+        IExecutionStrategy strategy,
+        IDataStream input,
+        PipelineContext context,
+        string nodeId,
+        CancellationToken cancellationToken) =>
+        UpcastTask(CoerceExecutionStrategy(strategy, node, nodeId)
+            .ExecuteAsync((IDataStream<TIn>)input, (ITransformNode<TIn, TOut>)node, context, nodeId, cancellationToken));
+
+    private static Task<IDataStream> ExecuteStreamTransform<TIn, TOut>(
+        INode node,
+        IExecutionStrategy strategy,
+        IDataStream input,
+        PipelineContext context,
+        string nodeId,
+        CancellationToken cancellationToken) =>
+        UpcastTask(CoerceStreamExecutionStrategy(strategy, node, nodeId)
+            .ExecuteAsync((IDataStream<TIn>)input, (IStreamTransformNode<TIn, TOut>)node, context, nodeId, cancellationToken));
 
     private static IExecutionStrategy CoerceExecutionStrategy(IExecutionStrategy strategy, INode node, string nodeId)
     {
@@ -293,7 +276,6 @@ public sealed class NodeInstantiationService : INodeInstantiationService
             strategy.GetType().FullName ?? strategy.GetType().Name));
     }
 
-    // Helper used by expression tree to upcast Task<IDataStream<T>> to Task<IDataStream>
     private static async Task<IDataStream> UpcastTask<T>(Task<IDataStream<T>> task)
     {
         var result = await task.ConfigureAwait(false); // eliminate Task.Result (CA1849)
@@ -459,21 +441,14 @@ public sealed class NodeInstantiationService : INodeInstantiationService
         if (outputType is null)
             return null;
 
-        return CollectibleAwareCache.GetOrAdd(OutputAdapters, outputType, outputType.IsCollectible, static type => CompileAdapter(type));
+        return CollectibleAwareCache.GetOrAdd(OutputAdapters, outputType, outputType.IsCollectible, static type => CreateAdapter(type));
     }
 
-    private static Func<IDataStream, string, IDataStream> CompileAdapter(Type outputType)
+    private static Func<IDataStream, string, IDataStream> CreateAdapter(Type outputType)
     {
         _ = Interlocked.Increment(ref CompilationCount);
 
-        var pipeParam = Expression.Parameter(typeof(IDataStream), "pipe");
-        var streamNameParam = Expression.Parameter(typeof(string), "streamName");
-
-        var closedMethod = AdaptOutputPipeGenericMethod.MakeGenericMethod(outputType);
-        var call = Expression.Call(closedMethod, pipeParam, streamNameParam);
-        var castToIDataStream = Expression.Convert(call, typeof(IDataStream));
-
-        return Expression.Lambda<Func<IDataStream, string, IDataStream>>(castToIDataStream, pipeParam, streamNameParam).Compile();
+        return AdaptOutputPipeGenericMethod.MakeGenericMethod(outputType).CreateDelegate<Func<IDataStream, string, IDataStream>>();
     }
 
     private static DataStream<TOut> AdaptOutputPipe<TOut>(IDataStream untyped, string streamName)

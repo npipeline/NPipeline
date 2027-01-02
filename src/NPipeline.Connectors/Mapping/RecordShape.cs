@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using NPipeline.Connectors.Attributes;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Connectors.Mapping;
 
@@ -22,6 +23,10 @@ public sealed record RecordShapeOptions
 
     /// <summary>Excludes members a connector's own attribute ignores (for example <c>[JsonIgnore]</c>), in addition to <see cref="IgnoreColumnAttribute" />.</summary>
     public Func<MemberInfo, bool>? IsIgnored { get; init; }
+
+    /// <summary>Whether a static cache entry that holds these options would keep a plugin's assembly loaded.</summary>
+    internal bool IsCollectible =>
+        Naming.IsCollectible || CollectibleAwareCache.IsCollectible(ColumnName) || CollectibleAwareCache.IsCollectible(IsIgnored);
 }
 
 /// <summary>One mapped member of a <see cref="RecordShape" />.</summary>
@@ -125,7 +130,10 @@ public sealed class RecordShape
     public static RecordShape For(Type type, RecordShapeOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(type);
-        return Cache.GetOrAdd((type, options ?? RecordShapeOptions.Default), static key => Build(key.Type, key.Options));
+        options ??= RecordShapeOptions.Default;
+
+        return CollectibleAwareCache.GetOrAdd(
+            Cache, (Type: type, Options: options), type.IsCollectible || options.IsCollectible, static key => Build(key.Type, key.Options));
     }
 
     private static RecordShape Build(Type type, RecordShapeOptions options)

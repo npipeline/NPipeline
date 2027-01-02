@@ -5,7 +5,6 @@ using NPipeline.DataFlow;
 using NPipeline.ErrorHandling;
 using NPipeline.Execution;
 using NPipeline.Execution.Annotations;
-using NPipeline.Execution.Caching;
 using NPipeline.Execution.Orchestration;
 using NPipeline.Execution.Plans;
 using NPipeline.Graph;
@@ -56,14 +55,13 @@ public sealed class PipelineExecutionSetupStageTests
         var stage = new PipelineExecutionSetupStage(
             nodeFactory,
             nodeInstantiationService,
-            NullPipelineExecutionPlanCache.Instance,
             runtimeBinder);
 
         var context = PipelineContext.CreateDefault();
 
         // Act
         var result = await stage.PrepareAsync(
-            typeof(PipelineExecutionSetupStageTests), baseGraph, context, new OwnedNodeInstances(), CancellationToken.None);
+            baseGraph, context, new OwnedNodeInstances(), CancellationToken.None);
 
         // Assert
         _ = result.Graph.Nodes.Should().HaveCount(1);
@@ -125,13 +123,12 @@ public sealed class PipelineExecutionSetupStageTests
         var stage = new PipelineExecutionSetupStage(
             nodeFactory,
             nodeInstantiationService,
-            NullPipelineExecutionPlanCache.Instance,
             runtimeBinder);
 
         var context = PipelineContext.CreateDefault();
 
         // Act
-        _ = await stage.PrepareAsync(typeof(PipelineExecutionSetupStageTests), graph, context, new OwnedNodeInstances(), CancellationToken.None);
+        _ = await stage.PrepareAsync(graph, context, new OwnedNodeInstances(), CancellationToken.None);
 
         // Assert
         _ = context.Observability.ExecutionObserver.Should().BeSameAs(executionObserver);

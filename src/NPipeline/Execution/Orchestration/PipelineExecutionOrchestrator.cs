@@ -1,7 +1,6 @@
 using System.Runtime.ExceptionServices;
 using NPipeline.Attributes;
 using NPipeline.DataFlow;
-using NPipeline.Execution.Caching;
 using NPipeline.Execution.CircuitBreaking;
 using NPipeline.Graph;
 using NPipeline.Lineage;
@@ -34,7 +33,6 @@ internal sealed class PipelineExecutionOrchestrator : IPipelineExecutionOrchestr
         IPersistenceService persistenceService,
         IObservabilitySurface observabilitySurface,
         ILineage lineage,
-        IPipelineExecutionPlanCache executionPlanCache,
         IRuntimePipelineBinder runtimePipelineBinder)
     {
         ArgumentNullException.ThrowIfNull(pipelineFactory);
@@ -46,7 +44,6 @@ internal sealed class PipelineExecutionOrchestrator : IPipelineExecutionOrchestr
         ArgumentNullException.ThrowIfNull(persistenceService);
         ArgumentNullException.ThrowIfNull(observabilitySurface);
         ArgumentNullException.ThrowIfNull(lineage);
-        ArgumentNullException.ThrowIfNull(executionPlanCache);
         ArgumentNullException.ThrowIfNull(runtimePipelineBinder);
 
         _pipelineFactory = pipelineFactory;
@@ -56,7 +53,6 @@ internal sealed class PipelineExecutionOrchestrator : IPipelineExecutionOrchestr
         _setupStage = new PipelineExecutionSetupStage(
             nodeFactory,
             nodeInstantiationService,
-            executionPlanCache,
             runtimePipelineBinder);
 
         _nodeExecutionStage = new PipelineNodeExecutionStage(
@@ -117,7 +113,7 @@ internal sealed class PipelineExecutionOrchestrator : IPipelineExecutionOrchestr
             // A factory-built pipeline carries its definition's breakers, which outlive this run. Any other gets fresh ones.
             context.ExecutionConfiguration.CircuitBreakers = pipeline.CircuitBreakers ?? new CircuitBreakerRegistry();
 
-            var setupResult = await _setupStage.PrepareAsync(definitionType, graph, context, ownedNodeInstances, context.CancellationToken)
+            var setupResult = await _setupStage.PrepareAsync(graph, context, ownedNodeInstances, context.CancellationToken)
                 .ConfigureAwait(false);
 
             graph = setupResult.Graph;

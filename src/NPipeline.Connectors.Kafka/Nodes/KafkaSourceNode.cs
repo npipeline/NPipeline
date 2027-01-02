@@ -9,6 +9,7 @@ using NPipeline.Connectors.Kafka.Models;
 using NPipeline.Connectors.Messaging;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
+using NPipeline.Execution.Caching;
 using NPipeline.Nodes;
 using NPipeline.Pipeline;
 using NResilience;
@@ -86,7 +87,8 @@ public sealed class KafkaSourceNode<T> : SourceNode<KafkaMessage<T>>, IAsyncDisp
             .Build();
 
         tracker = new OffsetTracker(consumer);
-        var policy = _options.Resilience.WithListener(e => OnResilienceEvent(logger, e));
+        Action<CallEvent> listener = e => OnResilienceEvent(logger, e);
+        var policy = _options.Resilience.WithListener(WeakCallback.Create(listener));
         Func<IConsumerGroupMetadata> groupMetadata = () => consumer.ConsumerGroupMetadata;
         long sequence = 0;
 
@@ -158,6 +160,9 @@ public sealed class KafkaSourceNode<T> : SourceNode<KafkaMessage<T>>, IAsyncDisp
         }
         finally
         {
+            // The policy refers to the listener weakly.
+            GC.KeepAlive(listener);
+
             lock (_closing)
             {
                 _closing.Add(CloseWhenSettledAsync(consumer, inFlight));

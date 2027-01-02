@@ -217,6 +217,8 @@ public class BlockingParallelStrategy : ParallelExecutionStrategyBase
             }
         }, CancellationToken.None);
 
+        var workTimer = ParallelWorkTimer.Create(observabilityScope);
+
         // Workers: each drains its own input partition, transforms items, writes results to the output channel.
         var workers = new Task[effectiveDop];
 
@@ -229,31 +231,36 @@ public class BlockingParallelStrategy : ParallelExecutionStrategyBase
             {
                 try
                 {
-                    await foreach (var work in reader.ReadAllAsync(faultCts.Token).ConfigureAwait(false))
+                    while (await reader.WaitToReadAsync(faultCts.Token).ConfigureAwait(false))
                     {
-                        var result = await ExecuteItemAsync(work, node, context, cachedContext, onRetry).ConfigureAwait(false);
+                        workTimer?.Begin();
 
-                        if (result.Produced)
+                        try
                         {
-                            var envelope = new SequencedResult<TOut>(work.Sequence, true, result.Output!);
+                            while (reader.TryRead(out var work))
+                            {
+                                var result = await ExecuteItemAsync(work, node, context, cachedContext, onRetry).ConfigureAwait(false);
+                                workTimer?.ItemDone();
 
-                            if (!outputChannel.Writer.TryWrite(envelope))
-                                await outputChannel.Writer.WriteAsync(envelope, faultCts.Token).ConfigureAwait(false);
+                                if (result.Produced)
+                                    await WriteOutputAsync(new SequencedResult<TOut>(work.Sequence, true, result.Output!)).ConfigureAwait(false);
+                                else if (preserveOrdering)
+                                {
+                                    // Skipped or dead-lettered item: emit a placeholder so the reorder buffer can advance past this sequence.
+                                    await WriteOutputAsync(new SequencedResult<TOut>(work.Sequence, false, default!)).ConfigureAwait(false);
+                                }
+                                else
+                                {
+                                    // Unordered mode never sees this sequence again; release its window slot directly. The item
+                                    // has no output, so its outcome is delivered now.
+                                    _ = window?.Release();
+                                    checkpoint?.Complete(offset + work.Sequence);
+                                }
+                            }
                         }
-                        else if (preserveOrdering)
+                        finally
                         {
-                            // Skipped or dead-lettered item: emit a placeholder so the reorder buffer can advance past this sequence.
-                            var placeholder = new SequencedResult<TOut>(work.Sequence, false, default!);
-
-                            if (!outputChannel.Writer.TryWrite(placeholder))
-                                await outputChannel.Writer.WriteAsync(placeholder, faultCts.Token).ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            // Unordered mode never sees this sequence again; release its window slot directly. The item
-                            // has no output, so its outcome is delivered now.
-                            _ = window?.Release();
-                            checkpoint?.Complete(offset + work.Sequence);
+                            workTimer?.End();
                         }
                     }
                 }
@@ -298,6 +305,26 @@ public class BlockingParallelStrategy : ParallelExecutionStrategyBase
             : ReadUnordered(cancellationToken);
 
         return Task.FromResult<IDataStream<TOut>>(new DataStream<TOut>(output));
+
+        ValueTask WriteOutputAsync(SequencedResult<TOut> result) =>
+            outputChannel.Writer.TryWrite(result)
+                ? ValueTask.CompletedTask
+                : WaitToWriteOutputAsync(result);
+
+        async ValueTask WaitToWriteOutputAsync(SequencedResult<TOut> result)
+        {
+            // The output buffer is full, so the worker is waiting for the consumer rather than working.
+            workTimer?.End();
+
+            try
+            {
+                await outputChannel.Writer.WriteAsync(result, faultCts.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                workTimer?.Begin();
+            }
+        }
 
         async IAsyncEnumerable<TOut> ReadOrdered([EnumeratorCancellation] CancellationToken ct)
         {
@@ -388,6 +415,9 @@ public class BlockingParallelStrategy : ParallelExecutionStrategyBase
 
         void PublishCompletionMetrics()
         {
+            // Workers may still be busy if the consumer left early, and the scope is about to be released.
+            workTimer?.Report();
+
             // Tag high-water metrics on the current activity for observability
             currentActivity?.SetTag("parallel.input.highwater", inputHighWater);
             currentActivity?.SetTag("parallel.output.highwater", outputHighWater);

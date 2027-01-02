@@ -341,6 +341,16 @@ public sealed partial class PipelineBuilder
     }
 
     /// <summary>
+    ///     Registers how each run creates the specified node, for a node that needs constructor arguments the node factory
+    ///     cannot supply. A preconfigured instance for the same node wins.
+    /// </summary>
+    internal PipelineBuilder SetNodeInstanceFactory(string nodeId, Func<INode> createInstance)
+    {
+        NodeState.Nodes[nodeId] = NodeState.Nodes[nodeId] with { CreateInstance = createInstance };
+        return this;
+    }
+
+    /// <summary>
     ///     Sets the child pipeline definition type on a composite node.
     /// </summary>
     /// <param name="nodeId">The ID of the composite node.</param>

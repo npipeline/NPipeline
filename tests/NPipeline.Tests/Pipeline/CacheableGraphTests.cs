@@ -15,9 +15,8 @@ namespace NPipeline.Tests.Pipeline;
 ///     rule set, and it used to happen on every run. <see cref="CacheableGraphAttribute" /> lets a definition opt into
 ///     paying that once.
 ///     <para>
-///         The risk the attribute carries is the one finding 1 already found in the plan cache: anything the cached
-///         graph holds is shared with every later run, and a later run must never be handed an object an earlier run
-///         disposed. These tests pin both halves — that the build really is skipped, and that nothing per-run leaks
+///         The risk the attribute carries is that anything the cached graph holds is shared with every later run, and a
+///         later run must never be handed an object an earlier run disposed. These tests pin both halves — that the build really is skipped, and that nothing per-run leaks
 ///         across with it.
 ///     </para>
 /// </summary>

@@ -118,7 +118,7 @@ public sealed class BranchNodeIntegrationTests
         var metrics = ctx.GetBranchMetrics("t");
         metrics.Should().NotBeNull();
         metrics!.SubscriberCount.Should().Be(2);
-        metrics.PerSubscriberCapacity.Should().BeNull();
+        metrics.PerSubscriberCapacity.Should().Be(BranchOptions.DefaultPerSubscriberBufferCapacity);
         metrics.SubscribersCompleted.Should().Be(2);
         metrics.Faulted.Should().Be(0);
 

@@ -8,9 +8,8 @@ using NPipeline.Pipeline;
 namespace NPipeline.Benchmarks.Benchmarks;
 
 /// <summary>
-///     Measures the per-run cost of building execution plans for a graph that uses preconfigured instances, which
-///     bypasses the execution-plan cache. The plan compilation depends only on node kinds and input/output types, so
-///     a warmed process reuses the compiled delegates instead of calling <c>Expression.Compile()</c> per node per run.
+///     Measures the per-run cost of building execution plans. The plan compilation depends only on node kinds and
+///     input/output types, so a warmed process reuses the compiled delegates instead of calling <c>Expression.Compile()</c> per node per run.
 /// </summary>
 [MemoryDiagnoser]
 [Orderer(BenchmarkDotNet.Order.SummaryOrderPolicy.FastestToSlowest)]

@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using NPipeline.Execution;
+using NPipeline.Execution.Caching;
 using NPipeline.Observability;
 
 namespace NPipeline.DataFlow.DataStreams;
@@ -26,6 +28,9 @@ internal enum NodeItemCount
 ///         Transform strategies count their items themselves. Sources, joins, aggregates and sinks run no strategy, so
 ///         the executor wraps their streams with this instead. It wraps at the node boundary, before any fan-out, so an item
 ///         a branch delivers to several consumers is counted once.
+///     </para>
+///     <para>
+///         An output stream also measures how long the node waits for its reader, which is not the node's work.
 ///     </para>
 ///     <para>
 ///         When the stream owns the scope, the scope is disposed once the stream has been read to the end, has failed or
@@ -55,7 +60,9 @@ internal static class NodeItemCounting
         if (ReferenceEquals(scope, NodeExecutionScopeRegistry.NullScope))
             return stream;
 
-        var wrap = Wrappers.GetOrAdd(stream.GetDataType(),
+        var dataType = stream.GetDataType();
+
+        var wrap = CollectibleAwareCache.GetOrAdd(Wrappers, dataType, dataType.IsCollectible,
             static type => WrapGenericMethod.MakeGenericMethod(type)
                 .CreateDelegate<Func<IDataStream, IAutoObservabilityScope, NodeItemCount, bool, IDataStream>>());
 
@@ -78,6 +85,7 @@ internal sealed class NodeItemCountingDataStream<T> : IForwardOnlyDataStream<T>
     private readonly bool _ownsScope;
     private readonly IAutoObservabilityScope _scope;
     private bool _disposed;
+    private OutputBlockTimer _outputBlock;
 
     public NodeItemCountingDataStream(IDataStream<T> inner, IAutoObservabilityScope scope, NodeItemCount count, bool ownsScope)
     {
@@ -87,6 +95,10 @@ internal sealed class NodeItemCountingDataStream<T> : IForwardOnlyDataStream<T>
         _scope = scope;
         _count = count;
         _ownsScope = ownsScope;
+
+        _outputBlock = new OutputBlockTimer(scope, count == NodeItemCount.Emitted
+            ? Stopwatch.GetTimestamp()
+            : 0);
     }
 
     public string StreamName => _inner.StreamName;
@@ -125,6 +137,8 @@ internal sealed class NodeItemCountingDataStream<T> : IForwardOnlyDataStream<T>
 
     private async IAsyncEnumerable<T> EnumerateWithCounting([EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        _outputBlock.Stop();
+
         try
         {
 #pragma warning disable CA2007
@@ -149,17 +163,23 @@ internal sealed class NodeItemCountingDataStream<T> : IForwardOnlyDataStream<T>
                 }
 
                 if (_count == NodeItemCount.Emitted)
+                {
                     _scope.IncrementEmitted();
+                    _outputBlock.Start();
+                }
                 else
                     _scope.IncrementProcessed();
 
                 yield return enumerator.Current;
+                _outputBlock.Stop();
             }
         }
         finally
         {
             // Runs on normal completion, on an abandoned enumeration and on a thrown exception. The scope's dispose is
             // idempotent, so a later DisposeAsync does not release it twice.
+            _outputBlock.Stop();
+
             if (_ownsScope)
                 _scope.Dispose();
         }

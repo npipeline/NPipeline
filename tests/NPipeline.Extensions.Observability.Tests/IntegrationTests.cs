@@ -128,7 +128,7 @@ public sealed class IntegrationTests
         using var listener = new System.Diagnostics.ActivityListener
         {
             ShouldListenTo = source => source.Name == serviceName,
-            Sample = (ref _) => System.Diagnostics.ActivitySamplingResult.AllData,
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) => System.Diagnostics.ActivitySamplingResult.AllData,
             ActivityStopped = activity => stopped.Enqueue(activity.OperationName),
         };
 

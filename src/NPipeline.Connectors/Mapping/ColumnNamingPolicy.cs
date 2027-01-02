@@ -1,4 +1,5 @@
 using System.Text.Json;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Connectors.Mapping;
 
@@ -30,6 +31,9 @@ public abstract class ColumnNamingPolicy
     /// <summary>Converts <paramref name="memberName" /> into a column name.</summary>
     public abstract string ConvertName(string memberName);
 
+    /// <summary>Whether a static cache entry that holds this policy would keep a plugin's assembly loaded.</summary>
+    internal virtual bool IsCollectible => GetType().IsCollectible;
+
     /// <summary>A policy that applies <paramref name="convert" />.</summary>
     public static ColumnNamingPolicy Custom(Func<string, string> convert)
     {
@@ -46,11 +50,15 @@ public abstract class ColumnNamingPolicy
 
     private sealed class DelegatePolicy(Func<string, string> convert) : ColumnNamingPolicy
     {
+        internal override bool IsCollectible => CollectibleAwareCache.IsCollectible(convert);
+
         public override string ConvertName(string memberName) => convert(memberName);
     }
 
     private sealed class JsonPolicy(JsonNamingPolicy policy) : ColumnNamingPolicy
     {
+        internal override bool IsCollectible => policy.GetType().IsCollectible;
+
         public override string ConvertName(string memberName) => policy.ConvertName(memberName);
     }
 }

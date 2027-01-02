@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using NPipeline.Connectors.DuckDB.Attributes;
 using NPipeline.Connectors.Mapping;
@@ -109,12 +109,13 @@ internal sealed class DuckDBDialect : SqlDialect
 /// <summary>The record shapes DuckDB sources and sinks use, cached per naming policy; <c>[DuckDBColumn]</c> names and ignores members.</summary>
 internal static class DuckDBShape
 {
-    private static readonly ConcurrentDictionary<ColumnNamingPolicy, RecordShapeOptions> Cache = new();
+    // Weak, so a policy from a plugin doesn't keep its assembly loaded.
+    private static readonly ConditionalWeakTable<ColumnNamingPolicy, RecordShapeOptions> Cache = new();
 
     // Static, so options built for the same policy are equal and share the binder's and planner's caches.
     private static readonly Func<MemberInfo, string?> ColumnName = static m => m.GetCustomAttribute<DuckDBColumnAttribute>(true)?.Name;
     private static readonly Func<MemberInfo, bool> IsIgnored = static m => m.GetCustomAttribute<DuckDBColumnAttribute>(true)?.Ignore == true;
 
     public static RecordShapeOptions For(ColumnNamingPolicy naming) =>
-        Cache.GetOrAdd(naming, static policy => new RecordShapeOptions { Naming = policy, ColumnName = ColumnName, IsIgnored = IsIgnored });
+        Cache.GetValue(naming, static policy => new RecordShapeOptions { Naming = policy, ColumnName = ColumnName, IsIgnored = IsIgnored });
 }

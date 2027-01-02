@@ -20,6 +20,8 @@ public sealed class SqlServerHarness(string connectionString) : DatabaseHarness
 {
     public override string Name => "SQL Server";
 
+    public override string ConnectionString => connectionString;
+
     public override string Quote(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 
     public override string TypeName(ColumnType type) => type switch
@@ -64,6 +66,8 @@ public sealed class SqlServerHarness(string connectionString) : DatabaseHarness
 public sealed class PostgresHarness(string connectionString) : DatabaseHarness
 {
     public override string Name => "Postgres";
+
+    public override string ConnectionString => connectionString;
 
     // Postgres maps members to snake_case columns by default.
     public override string ColumnName(string member) => System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(member);
@@ -112,6 +116,8 @@ public sealed class PostgresHarness(string connectionString) : DatabaseHarness
 public sealed class MySqlHarness(string connectionString) : DatabaseHarness
 {
     public override string Name => "MySQL";
+
+    public override string ConnectionString => connectionString;
 
     public override string Quote(string identifier) => $"`{identifier.Replace("`", "``", StringComparison.Ordinal)}`";
 

@@ -6,6 +6,7 @@ using NPipeline.Connectors.RabbitMQ.Models;
 using NPipeline.Connectors.RabbitMQ.Topology;
 using NPipeline.DataFlow;
 using NPipeline.ErrorHandling;
+using NPipeline.Execution.Caching;
 using NPipeline.Nodes;
 using NPipeline.Pipeline;
 using NResilience;
@@ -22,6 +23,7 @@ namespace NPipeline.Connectors.RabbitMQ.Nodes;
 /// <typeparam name="T">The body type.</typeparam>
 public sealed class RabbitMqSinkNode<T> : SinkNode<T>, IMessageSink<T>
 {
+    private readonly Action<CallEvent> _onResilienceEvent;
     private readonly RabbitMqWriteOptions<T> _options;
     private readonly Resilience? _retries;
     private ILogger _logger = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
@@ -32,8 +34,9 @@ public sealed class RabbitMqSinkNode<T> : SinkNode<T>, IMessageSink<T>
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
         _options = options;
+        _onResilienceEvent = OnResilienceEvent;
         _retries = options.Resilience.Attempts > 1
-            ? (options.Resilience with { Attempts = options.Resilience.Attempts - 1 }).WithListener(OnResilienceEvent)
+            ? (options.Resilience with { Attempts = options.Resilience.Attempts - 1 }).WithListener(WeakCallback.Create(_onResilienceEvent))
             : null;
     }
 

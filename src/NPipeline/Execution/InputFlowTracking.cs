@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Execution;
 
@@ -40,7 +41,9 @@ internal static class InputFlowTracking
 
     public static IDataStream Wrap(IDataStream input, InputFlow flow)
     {
-        var wrap = Wrappers.GetOrAdd(input.GetDataType(),
+        var dataType = input.GetDataType();
+
+        var wrap = CollectibleAwareCache.GetOrAdd(Wrappers, dataType, dataType.IsCollectible,
             static type => WrapGenericMethod.MakeGenericMethod(type).CreateDelegate<Func<IDataStream, InputFlow, IDataStream>>());
 
         return wrap(input, flow);

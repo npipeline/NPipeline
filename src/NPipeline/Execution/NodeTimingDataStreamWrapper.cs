@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
+using NPipeline.Execution.Caching;
 using NPipeline.Observability;
 
 namespace NPipeline.Execution;
@@ -28,7 +28,7 @@ public static class NodeTimingDataStreamWrapper
             return input;
 
         var dataType = input.GetDataType();
-        var wrap = WrapInputWaitDelegates.GetOrAdd(dataType, static t => BuildWrapInputWaitDelegate(t));
+        var wrap = CollectibleAwareCache.GetOrAdd(WrapInputWaitDelegates, dataType, dataType.IsCollectible, static t => BuildWrapInputWaitDelegate(t));
         return wrap(input, scope);
     }
 
@@ -46,18 +46,11 @@ public static class NodeTimingDataStreamWrapper
         return new DataStream<T>(EnumerateWithInputWait(input, scope), input.StreamName);
     }
 
-    private static Func<IDataStream, IAutoObservabilityScope, IDataStream> BuildWrapInputWaitDelegate(Type dataType)
-    {
-        var inputParam = Expression.Parameter(typeof(IDataStream), "input");
-        var scopeParam = Expression.Parameter(typeof(IAutoObservabilityScope), "scope");
-
-        var wrapMethod = typeof(NodeTimingDataStreamWrapper)
+    private static Func<IDataStream, IAutoObservabilityScope, IDataStream> BuildWrapInputWaitDelegate(Type dataType) =>
+        typeof(NodeTimingDataStreamWrapper)
             .GetMethod(nameof(WrapInputWaitGeneric), BindingFlags.NonPublic | BindingFlags.Static)!
-            .MakeGenericMethod(dataType);
-
-        var call = Expression.Call(wrapMethod, inputParam, scopeParam);
-        return Expression.Lambda<Func<IDataStream, IAutoObservabilityScope, IDataStream>>(call, inputParam, scopeParam).Compile();
-    }
+            .MakeGenericMethod(dataType)
+            .CreateDelegate<Func<IDataStream, IAutoObservabilityScope, IDataStream>>();
 
     private static IDataStream WrapInputWaitGeneric<T>(IDataStream input, IAutoObservabilityScope scope) => WrapInputWait((IDataStream<T>)input, scope);
 

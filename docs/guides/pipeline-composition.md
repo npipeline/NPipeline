@@ -116,18 +116,15 @@ Each nesting level adds context creation overhead. Keep nesting to 2-3 levels fo
 
 ## Performance Considerations
 
-Each item creates a new `PipelineContext` and runs a complete sub-pipeline. Typical overhead per item:
-
-- Context creation: ~1-2μs
-- I/O transfer: ~0.5μs per level
-- Total for a 2-level pipeline: ~3-5μs per item
+Each item creates a new `PipelineContext` and runs a complete sub-pipeline. That costs about 15 μs per item and level, or about 7 μs if you mark the sub-pipeline with `[CacheableGraph]`. See [Mark sub-pipelines as cacheable](../extensions/composition.md#mark-sub-pipelines-as-cacheable).
 
 This is negligible for I/O-bound pipelines (10K items/sec) but can become significant for high-throughput, CPU-bound workloads (1M+ items/sec). Use composition for logical modularity, not for performance.
 
 **Optimization tips:**
 
+- Mark sub-pipelines with `[CacheableGraph]`, so that their graph isn't rebuilt for every item
 - Minimize context inheritance - inheriting all parameters adds lookup cost proportional to parameter count
-- Keep nesting shallow - each level adds ~2-3μs per item
+- Keep nesting shallow - each level adds the cost of another sub-pipeline run per item
 - Use `CompositeContextConfiguration.Default` unless you need parent state
 
 > 💡 **Tip:** Sub-pipeline definitions are resolved via `Activator.CreateInstance` by default. If your sub-pipeline has constructor dependencies, pass a `serviceProvider` to `AddComposite`.

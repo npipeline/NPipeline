@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using NPipeline.Configuration;
 using NPipeline.DataFlow.Timestamping;
 using NPipeline.DataFlow.Windowing;
+using NPipeline.Execution;
 using NPipeline.Utils;
 
 namespace NPipeline.Nodes;
@@ -30,7 +31,7 @@ namespace NPipeline.Nodes;
 /// <typeparam name="TKey">The type of the key used for grouping. Must be not-null.</typeparam>
 /// <typeparam name="TAccumulate">The type of the accumulator value.</typeparam>
 /// <typeparam name="TResult">The type of the aggregation result.</typeparam>
-public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : IAggregateNode where TKey : notnull
+public abstract class AdvancedAggregateNode<TIn, TKey, TAccumulate, TResult> : IAggregateNode, IReadsInputLazily where TKey : notnull
 {
     private readonly TimeSpan _maxOutOfOrderness;
     private readonly TimestampExtractor<TIn>? _timestampExtractor;

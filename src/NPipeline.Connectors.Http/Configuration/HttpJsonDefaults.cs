@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Connectors.Http.Configuration;
 
@@ -9,7 +10,7 @@ namespace NPipeline.Connectors.Http.Configuration;
 /// </summary>
 internal static class HttpJsonDefaults
 {
-    public static JsonSerializerOptions Options { get; } = new(JsonSerializerDefaults.Web);
+    private static readonly CollectibleAwareSerializerOptions Options = new(new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     /// <summary>
     ///     The metadata for <typeparamref name="T" />. Options without a resolver get the reflection resolver, as they would
@@ -17,7 +18,7 @@ internal static class HttpJsonDefaults
     /// </summary>
     public static JsonTypeInfo<T> TypeInfo<T>(JsonSerializerOptions? options)
     {
-        options ??= Options;
+        options ??= Options.For(typeof(T));
 
         if (!options.IsReadOnly)
             options.MakeReadOnly(populateMissingResolver: true);

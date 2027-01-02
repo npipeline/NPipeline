@@ -1,12 +1,13 @@
-using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using NPipeline.Connectors.Attributes;
 using NPipeline.Connectors.Mapping;
 using NPipeline.Connectors.MongoDB.Attributes;
 using NPipeline.Connectors.MongoDB.Exceptions;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Connectors.MongoDB.Mapping;
 
@@ -16,7 +17,8 @@ namespace NPipeline.Connectors.MongoDB.Mapping;
 /// </summary>
 internal static class MongoMapperBuilder
 {
-    private static readonly ConcurrentDictionary<Type, Delegate> CachedMappers = new();
+    // Weak, so a plugin's type doesn't keep its assembly loaded. Mapping one document is a lookup, too often to build a mapper for.
+    private static readonly ConditionalWeakTable<Type, Delegate> CachedMappers = new();
 
     /// <summary>
     ///     Gets or builds a cached mapper for the specified type.
@@ -25,7 +27,7 @@ internal static class MongoMapperBuilder
     /// <returns>A compiled delegate that maps MongoRow to T.</returns>
     public static Func<MongoRow, T> GetOrCreateMapper<T>()
     {
-        return (Func<MongoRow, T>)CachedMappers.GetOrAdd(typeof(T), _ => Build<T>());
+        return (Func<MongoRow, T>)CachedMappers.GetValue(typeof(T), static _ => Build<T>());
     }
 
     /// <summary>
@@ -92,7 +94,7 @@ internal static class MongoMapperBuilder
 
         // Cast the boxed object to the exact property type
         var castValue = Expression.Convert(valueParam, property.PropertyType);
-        var assign = Expression.Assign(Expression.Property(targetParam, property), castValue);
+        var assign = Expression.Assign(CollectibleAwareExpression.Member(targetParam, property), castValue);
 
         return Expression.Lambda<Action<T, object?>>(assign, targetParam, valueParam).Compile();
     }

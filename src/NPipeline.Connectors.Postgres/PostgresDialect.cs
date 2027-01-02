@@ -1,6 +1,6 @@
-using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using NPipeline.Connectors.Mapping;
 using NPipeline.Connectors.Postgres.Mapping;
 using NPipeline.Connectors.Sql;
@@ -12,7 +12,8 @@ namespace NPipeline.Connectors.Postgres;
 /// <summary>PostgreSQL's identifiers, positional parameters and <c>ON CONFLICT</c>.</summary>
 internal sealed class PostgresDialect : SqlDialect
 {
-    private static readonly ConcurrentDictionary<MemberInfo, PostgresColumnAttribute?> Attributes = new();
+    // Weak, so a plugin's member doesn't keep its assembly loaded. Each value bound is a lookup, too often to read the attribute for.
+    private static readonly ConditionalWeakTable<MemberInfo, StrongBox<PostgresColumnAttribute?>> Attributes = new();
 
     private PostgresDialect()
     {
@@ -42,7 +43,7 @@ internal sealed class PostgresDialect : SqlDialect
     {
         var npgsql = (NpgsqlParameter)parameter;
 
-        if (column.Member is { } member && Attributes.GetOrAdd(member, static m => m.GetCustomAttribute<PostgresColumnAttribute>(true)) is { DbType: { } dbType })
+        if (column.Member is { } member && Attributes.GetValue(member, static m => new(m.GetCustomAttribute<PostgresColumnAttribute>(true))).Value is { DbType: { } dbType })
         {
             npgsql.NpgsqlDbType = dbType;
             npgsql.Value = value ?? DBNull.Value;
@@ -107,7 +108,8 @@ internal static class PostgresDateTimeExtensions
 /// <summary>The record shapes PostgreSQL sources and sinks use, cached per naming policy.</summary>
 internal static class PostgresShape
 {
-    private static readonly ConcurrentDictionary<ColumnNamingPolicy, RecordShapeOptions> Cache = new();
+    // Weak, so a policy from a plugin doesn't keep its assembly loaded.
+    private static readonly ConditionalWeakTable<ColumnNamingPolicy, RecordShapeOptions> Cache = new();
 
-    public static RecordShapeOptions For(ColumnNamingPolicy naming) => Cache.GetOrAdd(naming, static policy => new RecordShapeOptions { Naming = policy });
+    public static RecordShapeOptions For(ColumnNamingPolicy naming) => Cache.GetValue(naming, static policy => new RecordShapeOptions { Naming = policy });
 }

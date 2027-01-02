@@ -38,6 +38,7 @@
         <ProjectReference Include="..\..\src\NPipeline.Extensions.AI.Chat\NPipeline.Extensions.AI.Chat.csproj"/>
         <ProjectReference Include="..\..\src\NPipeline.Extensions.Testing\NPipeline.Extensions.Testing.csproj"/>
         <ProjectReference Include="..\..\src\NPipeline\NPipeline.csproj"/>
+        <ProjectReference Include="..\NPipeline.Tests.Common\NPipeline.Tests.Common.csproj"/>
     </ItemGroup>
 
 </Project>

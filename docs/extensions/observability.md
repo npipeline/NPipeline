@@ -52,10 +52,10 @@ await using var context = contextFactory.Create();
 | `NodeId` | `string` | Node identifier |
 | `PipelineId` | `Guid` | Pipeline run ID |
 | `StartTime` / `EndTime` | `DateTimeOffset?` | Node timing window (for lazy stream nodes with `WithObservability`, end time is finalized at dataflow completion) |
-| `DurationMs` | `double?` | Node-owned work duration in milliseconds (primary duration metric) |
-| `WorkDurationMs` | `double?` | Explicit node-owned work duration in milliseconds |
-| `InputWaitDurationMs` | `double?` | Time waiting for upstream input in milliseconds |
-| `OutputBlockDurationMs` | `double?` | Time blocked by downstream/backpressure in milliseconds |
+| `DurationMs` | `double?` | Time the node spent on its own work, in milliseconds (primary duration metric) |
+| `WorkDurationMs` | `double?` | Time the node spent on its own work, in milliseconds |
+| `InputWaitDurationMs` | `double?` | Time the node waited for its input, in milliseconds |
+| `OutputBlockDurationMs` | `double?` | Time the node waited for a downstream node to ask for more, in milliseconds |
 | `WallDurationMs` | `double?` | Total elapsed node dataflow wall-clock duration in milliseconds |
 | `Success` | `bool` | Whether execution succeeded |
 | `ItemsProcessed` | `long` | Items consumed, each counted once even when a node restart reads it again |
@@ -83,6 +83,10 @@ For lazy stream nodes, NPipeline emits two lifecycle moments:
 2. **Dataflow completion** (`OnNodeDataflowCompleted`) - stream enumeration/scope disposal finished.
 
 The built-in `MetricsCollectingExecutionObserver` uses dataflow completion plus timing buckets as the authoritative source when available. `DurationMs`/`WorkDurationMs` represent node-owned work, while `InputWaitDurationMs` and `WallDurationMs` preserve elapsed-time diagnostics. `ThroughputItemsPerSec` and `AverageItemProcessingMs` are derived from work duration.
+
+Streams are lazy, so most nodes run only when a downstream node asks for the next item. Time spent in a downstream node counts as `OutputBlockDurationMs`, not as work, so a slow sink doesn't make the nodes above it look slow.
+
+A node that runs in parallel reports its work as the time during which at least one worker had an item. Ten workers that each spend one second at the same time report one second of work. A parallel node doesn't report output block time, and reports input wait time only if you [turn it on](parallelism.md).
 
 Timing breakdown values are captured as best-effort snapshots to avoid lock contention; under concurrent updates, small transient skew between buckets is possible.
 

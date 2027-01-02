@@ -4,12 +4,31 @@ using NPipeline.Pipeline;
 namespace NPipeline.DataFlow.Branching;
 
 /// <summary>
-///     Options controlling branching (multicast) behavior when a node feeds multiple downstream targets.
-///     Configure a global default with <c>builder.SetGlobalAnnotation(ExecutionAnnotationKeys.GlobalBranchingCapacityKey, capacity)</c>,
-///     and override it per node with <see cref="BranchingPipelineBuilderExtensions.WithBranchOptions" />.
+///     Options controlling how a node that feeds several downstream nodes buffers its output. Each downstream edge has its
+///     own buffer, and a full one holds the node back until its reader catches up.
 /// </summary>
-/// <param name="PerSubscriberBufferCapacity">Optional bounded buffer size per subscriber. Null = unbounded (default).</param>
-public sealed record BranchOptions(int? PerSubscriberBufferCapacity = null);
+/// <remarks>
+///     <para>
+///         A node without these options buffers up to <see cref="DefaultPerSubscriberBufferCapacity" /> items per edge, or the
+///         pipeline's own default, set with
+///         <c>builder.SetGlobalAnnotation(ExecutionAnnotationKeys.GlobalBranchingCapacityKey, capacity)</c>. A pipeline default of
+///         zero means unbounded. Neither default is applied where it could hang the run: if a node downstream may leave one
+///         edge unread while it waits for another (<see cref="Execution.MergeType.Concatenate" />, a custom merge, or a node that
+///         reads its whole input before it returns), the buffers stay unbounded and the run logs a warning.
+///     </para>
+///     <para>
+///         Options set for one node with <see cref="BranchingPipelineBuilderExtensions.WithBranchOptions" /> are always applied
+///         as given.
+///     </para>
+/// </remarks>
+/// <param name="PerSubscriberBufferCapacity">The most items buffered for each downstream edge. Null means unbounded.</param>
+public sealed record BranchOptions(int? PerSubscriberBufferCapacity = BranchOptions.DefaultPerSubscriberBufferCapacity)
+{
+    /// <summary>
+    ///     The number of items buffered for each downstream edge when nothing is configured.
+    /// </summary>
+    public const int DefaultPerSubscriberBufferCapacity = 1_024;
+}
 
 /// <summary>
 ///     Extension methods for configuring branching options in pipeline builders.

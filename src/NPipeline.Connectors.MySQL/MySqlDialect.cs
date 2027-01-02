@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using NPipeline.Connectors.Mapping;
 using NPipeline.Connectors.MySql.Mapping;
 using NPipeline.Connectors.Sql;
@@ -47,15 +47,16 @@ internal sealed class MySqlDialect : SqlDialect
 /// <summary>The record shapes MySQL sources and sinks use, cached per naming policy.</summary>
 internal static class MySqlShape
 {
-    private static readonly ConcurrentDictionary<ColumnNamingPolicy, RecordShapeOptions> Reads = new();
-    private static readonly ConcurrentDictionary<ColumnNamingPolicy, RecordShapeOptions> Writes = new();
+    // Weak, so a policy from a plugin doesn't keep its assembly loaded.
+    private static readonly ConditionalWeakTable<ColumnNamingPolicy, RecordShapeOptions> Reads = new();
+    private static readonly ConditionalWeakTable<ColumnNamingPolicy, RecordShapeOptions> Writes = new();
 
     // Static, so options built for the same policy are equal and share the binder's and planner's caches.
     private static readonly Func<MemberInfo, bool> IsAutoIncrement = MySqlDialect.IsAutoIncrement;
 
-    public static RecordShapeOptions Read(ColumnNamingPolicy naming) => Reads.GetOrAdd(naming, static policy => new RecordShapeOptions { Naming = policy });
+    public static RecordShapeOptions Read(ColumnNamingPolicy naming) => Reads.GetValue(naming, static policy => new RecordShapeOptions { Naming = policy });
 
     /// <summary>Auto-increment columns are read but never written.</summary>
     public static RecordShapeOptions Write(ColumnNamingPolicy naming) =>
-        Writes.GetOrAdd(naming, static policy => new RecordShapeOptions { Naming = policy, IsIgnored = IsAutoIncrement });
+        Writes.GetValue(naming, static policy => new RecordShapeOptions { Naming = policy, IsIgnored = IsAutoIncrement });
 }

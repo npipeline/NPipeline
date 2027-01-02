@@ -7,14 +7,10 @@ using NPipeline.Pipeline;
 namespace NPipeline.Tests.Execution.Services;
 
 /// <summary>
-///     Guards the instance-independence of cached <see cref="NPipeline.Execution.Plans.NodeExecutionPlan" />s.
-///     <para>
-///         Execution plans are cached across runs keyed on the pipeline definition and graph structure. Because each run
-///         creates fresh node instances and disposes them on completion, a plan that captured its node instance would make
-///         every run after the first execute the first run's already-disposed nodes.
-///     </para>
+///     A run creates its own node instances and disposes them when it ends. Delegates compiled for an earlier run are
+///     reused, so none of them may hold on to that run's nodes.
 /// </summary>
-public sealed class ExecutionPlanCacheReuseTests
+public sealed class RepeatedRunTests
 {
     [Fact]
     public async Task RunningTheSameDefinitionTwice_UsesEachRunsOwnNodeInstances()
@@ -39,7 +35,7 @@ public sealed class ExecutionPlanCacheReuseTests
         await runner.RunAsync<RecordingPipeline>(CancellationToken.None);
         await runner.RunAsync<RecordingPipeline>(CancellationToken.None);
 
-        _ = recorder.UseAfterDisposeCount.Should().Be(0, "a cached plan must not retain nodes disposed by an earlier run");
+        _ = recorder.UseAfterDisposeCount.Should().Be(0, "a run must not execute nodes disposed by an earlier run");
     }
 
     [Fact]
@@ -55,7 +51,7 @@ public sealed class ExecutionPlanCacheReuseTests
         var secondRun = recorder.TakeConsumedItems();
 
         _ = firstRun.Should().Equal(2, 4, 6);
-        _ = secondRun.Should().Equal([2, 4, 6], "plan reuse must not change observable behaviour");
+        _ = secondRun.Should().Equal([2, 4, 6], "an earlier run must not change what a later one does");
     }
 
     /// <summary>

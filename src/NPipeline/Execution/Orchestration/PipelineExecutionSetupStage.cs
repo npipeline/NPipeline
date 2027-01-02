@@ -1,6 +1,5 @@
 using NPipeline.ErrorHandling;
 using NPipeline.Execution.Annotations;
-using NPipeline.Execution.Caching;
 using NPipeline.Execution.Plans;
 using NPipeline.Graph;
 using NPipeline.Nodes;
@@ -14,17 +13,14 @@ namespace NPipeline.Execution.Orchestration;
 internal sealed class PipelineExecutionSetupStage(
     INodeFactory nodeFactory,
     INodeInstantiationService nodeInstantiationService,
-    IPipelineExecutionPlanCache executionPlanCache,
     IRuntimePipelineBinder runtimePipelineBinder)
 {
     public async Task<PipelineExecutionSetupResult> PrepareAsync(
-        Type definitionType,
         PipelineGraph graph,
         PipelineContext context,
         OwnedNodeInstances ownedNodeInstances,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(definitionType);
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(ownedNodeInstances);
@@ -51,7 +47,7 @@ internal sealed class PipelineExecutionSetupStage(
         ApplyGlobalServices(graph, context);
 
         var nodeDefinitionMap = graph.NodeDefinitionMap;
-        var executionPlans = BuildExecutionPlans(definitionType, graph, nodeInstances);
+        var executionPlans = nodeInstantiationService.BuildPlans(graph, nodeInstances);
 
         nodeInstantiationService.RegisterStatefulNodes(nodeInstances, context);
 
@@ -148,42 +144,5 @@ internal sealed class PipelineExecutionSetupStage(
         if (annotations.TryGetValue(ExecutionAnnotationKeys.GlobalStatefulRegistry, out var registry) &&
             registry is IStatefulRegistry statefulRegistry)
             context.StatefulRegistry = statefulRegistry;
-    }
-
-    private Dictionary<string, NodeExecutionPlan> BuildExecutionPlans(
-        Type definitionType,
-        PipelineGraph graph,
-        Dictionary<string, INode> nodeInstances) =>
-        ShouldUseCache(graph)
-            ? BuildPlansWithCache(definitionType, graph, nodeInstances)
-            : nodeInstantiationService.BuildPlans(graph, nodeInstances);
-
-    private Dictionary<string, NodeExecutionPlan> BuildPlansWithCache(
-        Type pipelineDefinitionType,
-        PipelineGraph graph,
-        IReadOnlyDictionary<string, INode> nodeInstances)
-    {
-        ArgumentNullException.ThrowIfNull(pipelineDefinitionType);
-        ArgumentNullException.ThrowIfNull(graph);
-        ArgumentNullException.ThrowIfNull(nodeInstances);
-
-        if (executionPlanCache.TryGetCachedPlans(pipelineDefinitionType, graph, out var cachedPlans) && cachedPlans is not null)
-            return cachedPlans;
-
-        var plans = nodeInstantiationService.BuildPlans(graph, nodeInstances);
-        executionPlanCache.CachePlans(pipelineDefinitionType, graph, plans);
-
-        return plans;
-    }
-
-    private bool ShouldUseCache(PipelineGraph graph)
-    {
-        if (executionPlanCache is NullPipelineExecutionPlanCache)
-            return false;
-
-        if (graph.PreconfiguredNodeInstances.Count > 0)
-            return false;
-
-        return true;
     }
 }

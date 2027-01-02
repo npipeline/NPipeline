@@ -18,6 +18,8 @@ public sealed class RabbitMqHarness(string hostName, int port, string userName, 
 
     public override string Name => "RabbitMQ";
 
+    public override object[] Connection => [hostName, port, userName, password];
+
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();

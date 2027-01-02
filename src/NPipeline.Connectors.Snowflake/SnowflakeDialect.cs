@@ -1,7 +1,7 @@
-using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using NPipeline.Connectors.Mapping;
 using NPipeline.Connectors.Snowflake.Mapping;
@@ -12,7 +12,8 @@ namespace NPipeline.Connectors.Snowflake;
 /// <summary>Snowflake's identifiers, positional parameters and <c>MERGE</c>.</summary>
 internal sealed class SnowflakeDialect : SqlDialect
 {
-    private static readonly ConcurrentDictionary<MemberInfo, SnowflakeColumnAttribute?> Attributes = new();
+    // Weak, so a plugin's member doesn't keep its assembly loaded. Each value bound is a lookup, too often to read the attribute for.
+    private static readonly ConditionalWeakTable<MemberInfo, StrongBox<SnowflakeColumnAttribute?>> Attributes = new();
 
     private SnowflakeDialect()
     {
@@ -36,7 +37,7 @@ internal sealed class SnowflakeDialect : SqlDialect
 
     public override void Bind(DbParameter parameter, SqlColumn column, string? databaseType, object? value)
     {
-        if (column.Member is { } member && Attributes.GetOrAdd(member, static m => m.GetCustomAttribute<SnowflakeColumnAttribute>(true)) is { DbTypeNullable: { } dbType } attribute)
+        if (column.Member is { } member && Attributes.GetValue(member, static m => new(m.GetCustomAttribute<SnowflakeColumnAttribute>(true))).Value is { DbTypeNullable: { } dbType } attribute)
         {
             parameter.DbType = dbType;
 
@@ -84,15 +85,16 @@ internal sealed class SnowflakeDialect : SqlDialect
 /// <summary>The record shapes Snowflake sources and sinks use, cached per naming policy.</summary>
 internal static class SnowflakeShape
 {
-    private static readonly ConcurrentDictionary<ColumnNamingPolicy, RecordShapeOptions> Reads = new();
-    private static readonly ConcurrentDictionary<ColumnNamingPolicy, RecordShapeOptions> Writes = new();
+    // Weak, so a policy from a plugin doesn't keep its assembly loaded.
+    private static readonly ConditionalWeakTable<ColumnNamingPolicy, RecordShapeOptions> Reads = new();
+    private static readonly ConditionalWeakTable<ColumnNamingPolicy, RecordShapeOptions> Writes = new();
 
     // Static, so options built for the same policy are equal and share the binder's and planner's caches.
     private static readonly Func<MemberInfo, bool> IsIdentity = SnowflakeDialect.IsIdentity;
 
-    public static RecordShapeOptions Read(ColumnNamingPolicy naming) => Reads.GetOrAdd(naming, static policy => new RecordShapeOptions { Naming = policy });
+    public static RecordShapeOptions Read(ColumnNamingPolicy naming) => Reads.GetValue(naming, static policy => new RecordShapeOptions { Naming = policy });
 
     /// <summary>Identity columns are read but never written.</summary>
     public static RecordShapeOptions Write(ColumnNamingPolicy naming) =>
-        Writes.GetOrAdd(naming, static policy => new RecordShapeOptions { Naming = policy, IsIgnored = IsIdentity });
+        Writes.GetValue(naming, static policy => new RecordShapeOptions { Naming = policy, IsIgnored = IsIdentity });
 }

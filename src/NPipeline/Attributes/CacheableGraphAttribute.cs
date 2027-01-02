@@ -36,6 +36,11 @@ namespace NPipeline.Attributes;
 ///         buying what it claims to.
 ///     </para>
 ///     <para>
+///         The attribute matters most on the child pipeline of a composite node, which runs once for every item: without the
+///         attribute, its graph is rebuilt for every item. A composite node does not stop its parent's graph from being
+///         reused, unless it was given a service provider: a provider can belong to the run that supplied it.
+///     </para>
+///     <para>
 ///         Anything else <c>Define</c> configures — a resilience policy, a dead-letter sink, a lineage sink, an
 ///         execution strategy supplied as an instance — is shared by every run that uses the cached graph. Supply those
 ///         as types rather than instances if they hold per-run state.

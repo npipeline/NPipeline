@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using NPipeline.Attributes.Lineage;
 using NPipeline.Attributes.Nodes;
 using NPipeline.Execution;
+using NPipeline.Execution.Caching;
 using NPipeline.Lineage;
 using NPipeline.Nodes;
 
@@ -25,7 +26,7 @@ internal static class NodeMetadataCache
 
     public static NodeMeta Get(Type nodeType)
     {
-        return Cache.GetOrAdd(nodeType, static t =>
+        return CollectibleAwareCache.GetOrAdd(Cache, nodeType, nodeType.IsCollectible, static t =>
         {
             var mergeAttr = t.GetCustomAttributes(typeof(MergeStrategyAttribute), false).FirstOrDefault() as MergeStrategyAttribute;
             var mergeStrategy = mergeAttr?.MergeType;

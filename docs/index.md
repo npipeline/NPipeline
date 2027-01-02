@@ -35,7 +35,7 @@ await runner.RunAsync<OrderPipeline>();
 - **Streaming-first.** Data flows item-by-item through async streams, so you can process files larger than available memory without buffering everything upfront.
 - **Graph-based.** Pipelines are directed graphs. Branch, merge, join, and compose sub-pipelines to model complex workflows.
 - **Resilient.** Built-in retry strategies, circuit breakers, dead-letter queues, and node restart capabilities handle failures without losing data.
-- **Fast.** Zero-allocation fast paths, compiled node factories, and execution plan caching minimize overhead in hot loops.
+- **Fast.** Zero-allocation fast paths, compiled node factories, and cached delegates minimize overhead in hot loops.
 - **Testable.** Every node is independently testable. In-memory sources and sinks ship out of the box for integration tests.
 - **Catches bugs at build time.** [Roslyn analyzers](analyzers/index.md) flag misconfigured retries, blocking calls, silent data loss, and performance anti-patterns before your pipeline ever runs.
 

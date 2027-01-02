@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using NPipeline.Attributes.Lineage;
 using NPipeline.Execution;
 using NPipeline.Graph.PipelineDelegates;
+using NPipeline.Nodes;
 
 namespace NPipeline.Graph;
 
@@ -148,6 +149,12 @@ public sealed record NodeDefinition(
             lineageConfig.SinkLineageUnwrap)
     {
     }
+
+    /// <summary>
+    ///     Creates the node for a run, or null when the run's <see cref="INodeFactory" /> creates it. Unlike a
+    ///     preconfigured instance it leaves the graph reusable, so it must not capture anything that belongs to one run.
+    /// </summary>
+    internal Func<INode>? CreateInstance { get; init; }
 
     /// <summary>
     ///     Legacy nested identity view.

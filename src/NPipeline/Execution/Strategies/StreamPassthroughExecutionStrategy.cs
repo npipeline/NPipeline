@@ -22,7 +22,7 @@ namespace NPipeline.Execution.Strategies;
 ///         strategy cannot re-run one item through a node that consumes a stream.
 ///     </para>
 /// </remarks>
-public sealed class StreamPassthroughExecutionStrategy : IExecutionStrategy, IStreamExecutionStrategy
+public sealed class StreamPassthroughExecutionStrategy : IExecutionStrategy, IStreamExecutionStrategy, IReadsInputLazily
 {
     private StreamPassthroughExecutionStrategy()
     {
@@ -58,6 +58,7 @@ public sealed class StreamPassthroughExecutionStrategy : IExecutionStrategy, ISt
             using var observabilityScope = context.NodeEnvironment.NodeExecutionScopeRegistry.BeginNodeScope(nodeId);
             using var activity = context.Observability.Tracer.StartActivity("Node.StreamTransform");
             var timedInput = NodeTimingDataStreamWrapper.WrapInputWait(input, observabilityScope);
+            var outputBlock = new OutputBlockTimer(observabilityScope);
 
 #pragma warning disable CA2007
 
@@ -105,7 +106,9 @@ public sealed class StreamPassthroughExecutionStrategy : IExecutionStrategy, ISt
                 }
 
                 observabilityScope.IncrementEmitted();
+                outputBlock.Start();
                 yield return output;
+                outputBlock.Stop();
             }
         }
     }
@@ -122,6 +125,7 @@ public sealed class StreamPassthroughExecutionStrategy : IExecutionStrategy, ISt
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(context);
 
+        var readySince = Stopwatch.GetTimestamp();
         return Task.FromResult<IDataStream<TOut>>(new DataStream<TOut>(Iterate(cancellationToken), input.StreamName));
 
         async IAsyncEnumerable<TOut> Iterate([EnumeratorCancellation] CancellationToken ct)
@@ -129,6 +133,9 @@ public sealed class StreamPassthroughExecutionStrategy : IExecutionStrategy, ISt
             using var observabilityScope = context.NodeEnvironment.NodeExecutionScopeRegistry.BeginNodeScope(nodeId);
             using var activity = context.Observability.Tracer.StartActivity("Node.StreamTransform");
             var timedInput = NodeTimingDataStreamWrapper.WrapInputWait(input, observabilityScope);
+
+            var outputBlock = new OutputBlockTimer(observabilityScope, readySince);
+            outputBlock.Stop();
 
             var outputs = node.TransformAsync(TrackInput(ct), context, ct).WithCancellation(ct);
 #pragma warning disable CA2007
@@ -139,30 +146,40 @@ public sealed class StreamPassthroughExecutionStrategy : IExecutionStrategy, ISt
             await using var outputEnumerator = outputs.ConfigureAwait(false).GetAsyncEnumerator();
 #pragma warning restore CA2007
 
-            while (true)
+            try
             {
-                TOut output;
-
-                try
+                while (true)
                 {
-                    if (!await outputEnumerator.MoveNextAsync())
-                        break;
+                    TOut output;
 
-                    output = outputEnumerator.Current;
-                }
-                catch (Exception ex)
-                {
-                    observabilityScope.RecordFailure(ex);
-                    throw;
-                }
+                    try
+                    {
+                        if (!await outputEnumerator.MoveNextAsync())
+                            break;
 
-                observabilityScope.IncrementEmitted();
-                yield return output;
+                        output = outputEnumerator.Current;
+                    }
+                    catch (Exception ex)
+                    {
+                        observabilityScope.RecordFailure(ex);
+                        throw;
+                    }
+
+                    observabilityScope.IncrementEmitted();
+                    outputBlock.Start();
+                    yield return output;
+                    outputBlock.Stop();
+                }
+            }
+            finally
+            {
+                // The reader may leave without asking for another item.
+                outputBlock.Stop();
             }
 
-            // A stream node owns the work across the whole delegate, less the time spent waiting on its input.
+            // A stream node owns the work across the whole delegate, less the time it spent waiting on its input and its reader.
             var breakdown = observabilityScope.GetTimingBreakdown();
-            var work = breakdown.WallDuration - breakdown.InputWaitDuration;
+            var work = breakdown.WallDuration - breakdown.InputWaitDuration - breakdown.OutputBlockDuration;
 
             if (work > TimeSpan.Zero)
                 observabilityScope.AddWork(work);

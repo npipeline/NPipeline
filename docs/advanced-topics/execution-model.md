@@ -56,7 +56,6 @@ A runner can run many pipelines, one after another or at the same time. A contex
 | `IPersistenceService` | Handles execution persistence |
 | `IObservabilitySurface` | Receives lifecycle events |
 | `ILineage` | Builds lineage adapters and records provenance |
-| `IPipelineExecutionPlanCache?` | Caches execution plans across runs |
 | `IRuntimePipelineBinder?` | Binds runtime configuration to the pipeline |
 
 ## Orchestration Lifecycle
@@ -68,7 +67,7 @@ A runner can run many pipelines, one after another or at the same time. A contex
 - `IPipelineFactory.Create<T>(context)` calls `IPipelineDefinition.Define(builder, context)`, then `builder.Build()` to produce a `Pipeline` containing the `PipelineGraph`.
 - `IRuntimePipelineBinder.BindAsync(graph, context)` runs **before** node instantiation. It applies runtime overrides (lineage enable/disable, option decorators) and performs **runtime contract normalization** - computing a `RuntimeNodeStreamContract` for each node and normalizing any stream-sensitive execution options such as route options.
 - `INodeInstantiationService` creates node instances using `INodeFactory`. Nodes with pre-configured instances (DI) skip factory creation.
-- `IPipelineExecutionPlanCache` checks for a cached `NodeExecutionPlan`. On cache miss, the orchestrator builds a new plan.
+- `INodeInstantiationService` builds a `NodeExecutionPlan` for each node. The delegates a plan uses are compiled once per node type and reused by every later run in the process.
 
 ### 2. Node Execution
 
@@ -130,12 +129,6 @@ Built-in strategies:
 
 The parallelism extension adds strategies for concurrent execution with configurable thread count and queue policies.
 
-## Execution Plan Caching
-
-`NodeExecutionPlan` captures the pre-computed execution metadata for a graph. Plans are cached by `IPipelineExecutionPlanCache` (default: `InMemoryPipelineExecutionPlanCache`) so that repeated runs of the same pipeline definition skip the setup overhead.
-
-The cache key is based on the pipeline definition type. Cache invalidation happens when the runner is reconfigured.
-
 ## PipelineRunnerBuilder Configuration
 
 The builder allows replacing any internal service:
@@ -148,11 +141,8 @@ var runner = new PipelineRunnerBuilder()
     .WithObservabilitySurface(customObservability)
     .WithLineage(customLineage)
     .WithErrorHandlingService(customErrorService)
-    .WithExecutionPlanCache(customCache)
     .Build();
 ```
-
-Use `WithoutExecutionPlanCache()` to disable caching for testing or debugging.
 
 ## Runtime Contract Normalization
 
@@ -175,6 +165,23 @@ Route predicates configured on the pipeline builder operate on the payload type 
 3. Any other mismatch is a hard error at bind time with type diagnostics.
 
 This normalization happens once per run. No per-item route adaptation occurs during execution.
+
+## Plugin Assemblies
+
+A host can load pipeline definitions from a collectible `AssemblyLoadContext` and unload them later. NPipeline doesn't keep a plugin's types alive after its runs have ended, even if the host keeps the runner or the DI container's singletons. This covers the core engine, the connectors, and the dependency injection, observability, lineage, parallelism, composition, and AI extensions.
+
+Delegates and record mappers that are normally built once per process are built again on every run for a collectible type, so a run of a plugin's pipeline costs more to start. `[CacheableGraph]` and circuit breaker state still work across runs.
+
+Some libraries that NPipeline uses have caches of their own, which NPipeline can't clear. They can keep a plugin loaded in the following cases:
+
+| Library | What it holds | What to do |
+| --- | --- | --- |
+| `System.Text.Json` | The last types that it serialized, until it's next used with another type. This affects connectors that read or write JSON, lineage snapshots, and error samples. | Nothing. The next use releases the plugin. |
+| `Newtonsoft.Json`, the Azure Cosmos DB SDK's default serializer | Every type that a Cosmos DB SQL API sink writes, until the process ends. Sources aren't affected. | In the plugin, create a `CosmosClient` that sets `CosmosClientOptions.UseSystemTextJsonSerializerWithOptions`, and pass it to the sink through an `ICosmosConnectionPool`. That serializer ignores `Newtonsoft.Json` attributes. |
+| MongoDB driver | Every type that a Cosmos DB MongoDB API sink writes, until the process ends. The MongoDB connector isn't affected. | Map the items to `BsonDocument` before the sink. |
+| NResilience | The last `Resilience` policy that each thread ran. A policy refers to the plugin if the plugin gave it a callback, such as a classifier rule. | Use the connector's preset or a policy that the host creates. Otherwise, the plugin can unload after each of those threads runs another policy or ends. |
+
+An object that the host creates and keeps can also hold the types that it has handled. Examples are a `JsonSerializerOptions` instance and Kafka's `AvroMessageSerializer` and `ProtobufMessageSerializer`. Create these in the plugin instead of sharing the host's.
 
 ## Next Steps
 

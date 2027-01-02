@@ -42,6 +42,7 @@
         <ProjectReference Include="..\..\src\NPipeline.Connectors.RabbitMQ\NPipeline.Connectors.RabbitMQ.csproj"/>
         <ProjectReference Include="..\..\src\NPipeline.Connectors.Aws.Sqs\NPipeline.Connectors.Aws.Sqs.csproj"/>
         <ProjectReference Include="..\..\src\NPipeline.Connectors.Azure.ServiceBus\NPipeline.Connectors.Azure.ServiceBus.csproj"/>
+        <ProjectReference Include="..\NPipeline.Tests.Common\NPipeline.Tests.Common.csproj"/>
     </ItemGroup>
 
 </Project>

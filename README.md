@@ -18,7 +18,7 @@ Stream data efficiently using `IAsyncEnumerable<T>` without loading entire datas
 
 - Streaming architecture minimizes memory allocations and GC pressure
 
-- Reflection-free hot path using pre-compiled delegates and cached execution plans
+- Reflection-free hot path using pre-compiled, cached delegates
 
 - Optimized for high-throughput using `ValueTask<T>` to eliminate heap allocations for synchronous operations
 

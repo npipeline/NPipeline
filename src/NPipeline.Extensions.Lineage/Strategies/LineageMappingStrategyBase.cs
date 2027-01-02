@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using NPipeline.Attributes.Lineage;
 using NPipeline.Configuration;
+using NPipeline.Execution.Caching;
 using NPipeline.Execution.Lineage;
 
 namespace NPipeline.Lineage;
@@ -14,10 +15,10 @@ namespace NPipeline.Lineage;
 /// </summary>
 internal abstract class LineageMappingStrategyBase
 {
-    private static readonly JsonSerializerOptions SnapshotSerializerOptions = new(JsonSerializerDefaults.Web)
+    private static readonly CollectibleAwareSerializerOptions SnapshotSerializerOptions = new(new JsonSerializerOptions(JsonSerializerDefaults.Web)
     {
         ReferenceHandler = ReferenceHandler.IgnoreCycles,
-    };
+    });
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static object? SnapshotValue(object? value, LineageOptions? opts)
@@ -27,7 +28,7 @@ internal abstract class LineageMappingStrategyBase
 
         try
         {
-            return JsonSerializer.SerializeToElement(value, SnapshotSerializerOptions);
+            return JsonSerializer.SerializeToElement(value, SnapshotSerializerOptions.For(value.GetType()));
         }
         catch
         {

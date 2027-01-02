@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using NPipeline.Connectors.Files;
 using NPipeline.Connectors.Mapping;
 using NPipeline.Connectors.Parquet.Schema;
@@ -31,7 +30,7 @@ public sealed class ParquetSinkNode<T> : FileSinkNode<T>
         : base(options)
     {
         _options = options;
-        _layout = ParquetWriteLayout<T>.For(options.Naming);
+        _layout = new ParquetWriteLayout<T>(options.Naming);
     }
 
     /// <summary>The schema the sink writes.</summary>
@@ -108,15 +107,13 @@ public sealed class ParquetSinkNode<T> : FileSinkNode<T>
     }
 }
 
-/// <summary>The schema and compiled writer for a record type, built once per type and naming policy.</summary>
+/// <summary>The schema and compiled writer for a record type, built once per sink node.</summary>
 internal sealed class ParquetWriteLayout<T>
 {
-    private static readonly ConcurrentDictionary<ColumnNamingPolicy, ParquetWriteLayout<T>> Cache = new();
-
     private readonly Type[] _memberTypes;
     private readonly RecordWriterPlan<T, ParquetFieldWriter> _plan;
 
-    private ParquetWriteLayout(ColumnNamingPolicy naming)
+    public ParquetWriteLayout(ColumnNamingPolicy naming)
     {
         var shapeOptions = ParquetShape.Options(naming);
         var shape = RecordShape.For<T>(shapeOptions);
@@ -141,8 +138,6 @@ internal sealed class ParquetWriteLayout<T>
     }
 
     public ParquetSchema Schema { get; }
-
-    public static ParquetWriteLayout<T> For(ColumnNamingPolicy naming) => Cache.GetOrAdd(naming, static policy => new ParquetWriteLayout<T>(policy));
 
     public ParquetColumnBuilder[] CreateBuilders() =>
         [.. Schema.Fields.Select((field, i) => ParquetColumnBuilders.ForMember(field, _memberTypes[i]))];

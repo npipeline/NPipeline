@@ -82,5 +82,5 @@ and feature flags. This avoids per-item dictionary lookups in `PipelineContext`.
 
 ## Next Steps
 
-- [Execution Plan Caching](execution-plan-caching.md) - avoid reflection on repeated runs
+- [Graph Caching](graph-caching.md) - build the pipeline graph once instead of on every run
 - [Performance Best Practices](best-practices.md) - broader optimization guidance

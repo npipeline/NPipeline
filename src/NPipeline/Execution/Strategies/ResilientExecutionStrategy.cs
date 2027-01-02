@@ -34,7 +34,7 @@ namespace NPipeline.Execution.Strategies;
 ///         Cancelling the pipeline's token throws <see cref="OperationCanceledException" /> and never uses a restart.
 ///     </para>
 /// </remarks>
-internal sealed class ResilientExecutionStrategy(IExecutionStrategy? innerStrategy) : IExecutionStrategy
+internal sealed class ResilientExecutionStrategy(IExecutionStrategy? innerStrategy) : IExecutionStrategy, IReadsInputLazily
 {
     /// <summary>
     ///     The strategy the node runs through between restarts, or <see langword="null" /> to use the node's default.

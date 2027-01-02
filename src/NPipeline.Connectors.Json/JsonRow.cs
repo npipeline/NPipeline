@@ -1,5 +1,6 @@
 using System.Text.Json;
 using NPipeline.Connectors.Errors;
+using NPipeline.Connectors.Serialization;
 
 namespace NPipeline.Connectors.Json;
 
@@ -41,7 +42,7 @@ public readonly struct JsonRow
 
         try
         {
-            return value.Deserialize<T>(_options)!;
+            return value.Deserialize(ConnectorJson.TypeInfo<T>(_options))!;
         }
         catch (JsonException ex)
         {
@@ -56,7 +57,7 @@ public readonly struct JsonRow
         {
             try
             {
-                value = element.Deserialize<T>(_options)!;
+                value = element.Deserialize(ConnectorJson.TypeInfo<T>(_options))!;
                 return true;
             }
             catch (JsonException)
@@ -73,7 +74,7 @@ public readonly struct JsonRow
 
     /// <summary>Reads the whole record as <typeparamref name="T" />.</summary>
     /// <exception cref="JsonException">The record does not convert.</exception>
-    public T As<T>() => Element.Deserialize<T>(_options)!;
+    public T As<T>() => Element.Deserialize(ConnectorJson.TypeInfo<T>(_options))!;
 
     private bool TryFind(string name, out JsonElement value)
     {

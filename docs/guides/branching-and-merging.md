@@ -30,6 +30,28 @@ public void Define(PipelineBuilder builder, PipelineContext context)
 
 Each downstream node receives its own independent copy of the [stream](../reference/glossary.md#stream). Items flow to all branches concurrently.
 
+### Buffering and Backpressure
+
+Each branch has its own buffer, which holds up to 1,024 items by default. When a branch's buffer is full, the node waits for that branch to catch up, so the slowest branch sets the pace of all of them, and memory use stays bounded. Change the bound for every fan-out node, or for one node:
+
+```csharp
+using NPipeline.DataFlow.Branching;
+using NPipeline.Execution.Annotations;
+
+builder.SetGlobalAnnotation(ExecutionAnnotationKeys.GlobalBranchingCapacityKey, 256);  // every fan-out node
+builder.WithBranchOptions(orders.Id, new BranchOptions(64));                           // this node only
+builder.WithBranchOptions(orders.Id, new BranchOptions(null));                         // this node only, unbounded
+```
+
+Use an unbounded buffer when a fast branch must not wait for a slow one and you have the memory for the difference.
+
+Some nodes can stop reading one branch while they wait for another, and a bounded buffer could then hang the run. If a fan-out node has one of the following nodes anywhere downstream, its buffers stay unbounded and the run logs a warning that names the node:
+
+- A node with several inputs that uses `MergeType.Concatenate` or a custom merge.
+- A node that might read its whole input before it returns: an `IAggregateNode` or `IJoinNode` that isn't built on NPipeline's base classes, or a transform with a custom execution strategy.
+
+If you know that the branches can't get more than a certain number of items apart, set a bound on the fan-out node with `WithBranchOptions`. NPipeline always applies those options as given.
+
 > 🔀 **Need conditional fan-out?** Use [Routing with RouteNode](routing-with-route-node.md) when items should be sent to specific named outputs based on predicates.
 
 ## Tap Nodes

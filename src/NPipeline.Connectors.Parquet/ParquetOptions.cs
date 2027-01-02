@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using NPipeline.Connectors.Files;
 using NPipeline.Connectors.Mapping;
 using NPipeline.Connectors.Parquet.Attributes;
@@ -91,7 +91,8 @@ public sealed record ParquetWriteOptions : FileSinkOptions
 /// <summary>How records map to Parquet columns: the shared shape, plus <see cref="ParquetColumnAttribute" />.</summary>
 internal static class ParquetShape
 {
-    private static readonly ConcurrentDictionary<ColumnNamingPolicy, RecordShapeOptions> Cache = new();
+    // Weak, so a policy from a plugin doesn't keep its assembly loaded.
+    private static readonly ConditionalWeakTable<ColumnNamingPolicy, RecordShapeOptions> Cache = new();
 
     // Static delegates, so options built for the same policy are equal and share the binder's cache.
     private static readonly Func<MemberInfo, string?> ColumnName = static member => member.GetCustomAttribute<ParquetColumnAttribute>(true)?.Name;
@@ -99,7 +100,7 @@ internal static class ParquetShape
     private static readonly Func<MemberInfo, bool> IsIgnored = static member => member.GetCustomAttribute<ParquetColumnAttribute>(true)?.Ignore == true;
 
     public static RecordShapeOptions Options(ColumnNamingPolicy naming) =>
-        Cache.GetOrAdd(naming, static policy => new RecordShapeOptions { Naming = policy, ColumnName = ColumnName, IsIgnored = IsIgnored });
+        Cache.GetValue(naming, static policy => new RecordShapeOptions { Naming = policy, ColumnName = ColumnName, IsIgnored = IsIgnored });
 
     /// <summary>Throws when a mapped member's type has no Parquet column, naming every such member.</summary>
     public static void ThrowIfUnsupported(RecordShape shape)

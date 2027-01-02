@@ -1,6 +1,6 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using NPipeline.Connectors.Errors;
 
 namespace NPipeline.Connectors.Mapping;
@@ -21,7 +21,8 @@ namespace NPipeline.Connectors.Mapping;
 /// </remarks>
 public static class ScalarConverter
 {
-    private static readonly ConcurrentDictionary<Type, Func<string, IFormatProvider, object?>> TextParsers = new();
+    // Weak, so a plugin's enum doesn't keep its assembly loaded. Each value is a lookup, too often to build a parser for.
+    private static readonly ConditionalWeakTable<Type, Func<string, IFormatProvider, object?>> TextParsers = new();
 
     /// <summary>Converts <paramref name="value" /> to <typeparamref name="T" />.</summary>
     /// <exception cref="FieldConversionException">The value cannot be converted without losing information.</exception>
@@ -164,7 +165,7 @@ public static class ScalarConverter
     }
 
     private static object ParseText(string text, Type target, IFormatProvider provider) =>
-        TextParsers.GetOrAdd(target, static type =>
+        TextParsers.GetValue(target, static type =>
             typeof(ScalarConverter)
                 .GetMethod(nameof(ParseBoxed), BindingFlags.NonPublic | BindingFlags.Static)!
                 .MakeGenericMethod(type)

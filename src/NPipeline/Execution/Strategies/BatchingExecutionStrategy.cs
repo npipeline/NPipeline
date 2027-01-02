@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
@@ -56,7 +57,7 @@ namespace NPipeline.Execution.Strategies;
 /// }
 /// </code>
 /// </example>
-public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecutionStrategy
+public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecutionStrategy, IReadsInputLazily
 {
     private readonly TimeProvider _time;
 
@@ -115,9 +116,8 @@ public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecu
         }
 
         var observabilityScope = context.NodeEnvironment.NodeExecutionScopeRegistry.BeginNodeScope(nodeId);
-        var timedInput = NodeTimingDataStreamWrapper.WrapInputWait(input, observabilityScope);
 
-        var batchedStream = BatchWithObservabilityAsync(timedInput, BatchSize, Timespan, _time, observabilityScope, cancellationToken);
+        var batchedStream = BatchWithObservabilityAsync(input, BatchSize, Timespan, _time, observabilityScope, Stopwatch.GetTimestamp(), cancellationToken);
 
         // The type system is a bit tricky here. We know TOut is IReadOnlyCollection<TIn>,
         // but we need to cast it to satisfy the compiler.
@@ -146,9 +146,8 @@ public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecu
         }
 
         var observabilityScope = context.NodeEnvironment.NodeExecutionScopeRegistry.BeginNodeScope(nodeId);
-        var timedInput = NodeTimingDataStreamWrapper.WrapInputWait(input, observabilityScope);
 
-        var batchedStream = BatchWithObservabilityAsync(timedInput, BatchSize, Timespan, _time, observabilityScope, cancellationToken);
+        var batchedStream = BatchWithObservabilityAsync(input, BatchSize, Timespan, _time, observabilityScope, Stopwatch.GetTimestamp(), cancellationToken);
 
         // The type system is a bit tricky here. We know TOut is IReadOnlyCollection<TIn>,
         // but we need to cast it to satisfy the compiler.
@@ -167,16 +166,26 @@ public sealed class BatchingExecutionStrategy : IExecutionStrategy, IStreamExecu
         TimeSpan timespan,
         TimeProvider time,
         IAutoObservabilityScope observabilityScope,
+        long readySince,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var scope = observabilityScope;
 
-        await foreach (var batch in Observe(input, scope, cancellationToken)
-                           .BatchAsync(batchSize, timespan, time, cancellationToken)
-                           .WithCancellation(cancellationToken).ConfigureAwait(false))
+        var outputBlock = new OutputBlockTimer(scope, readySince);
+        outputBlock.Stop();
+
+        // Filling a batch is waiting for input. It is timed here rather than on the input, which is read ahead while the
+        // previous batch is still downstream, so that the same time isn't counted as both input wait and output block.
+        var batches = NodeTimingDataStreamWrapper.WrapInputWait(
+            new DataStream<IReadOnlyCollection<T>>(Observe(input, scope, cancellationToken).BatchAsync(batchSize, timespan, time, cancellationToken)),
+            scope);
+
+        await foreach (var batch in batches.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             scope.IncrementEmitted();
+            outputBlock.Start();
             yield return batch;
+            outputBlock.Stop();
         }
     }
 

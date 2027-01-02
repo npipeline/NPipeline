@@ -171,11 +171,12 @@ public static class LineageServiceCollectionExtensions
         // with DiLineageFactory (which delegates to LineageGenerator).
         services.AddScoped<ILineageFactory, DiLineageFactory>();
 
-        // Replace the core null lineage module/service with the real one.
-        services.AddScoped<ILineage, LineageService>();
+        // Replace the core null lineage module/service with the real one. It holds no state, and a cached graph is reused
+        // only with the module it was built with, so one instance serves every scope.
+        services.AddSingleton<ILineage, LineageService>();
 
-        // A builder resolved from the container gets the same scoped module the runner will use, so build-time
-        // lineage adapters and runtime lineage handling always come from one instance.
+        // A builder resolved from the container gets the same module the runner will use, so build-time lineage adapters
+        // and runtime lineage handling always come from one instance.
         services.AddTransient(sp => new PipelineBuilder(sp.GetRequiredService<ILineage>()));
     }
 }

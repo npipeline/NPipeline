@@ -1,6 +1,5 @@
 using NPipeline.Configuration;
 using NPipeline.ErrorHandling;
-using NPipeline.Execution.Caching;
 using NPipeline.Execution.Orchestration;
 using NPipeline.Execution.Services;
 using NPipeline.Graph;
@@ -35,7 +34,6 @@ public sealed class PipelineRunner(
     IPersistenceService persistenceService,
     IObservabilitySurface observabilitySurface,
     ILineage lineage,
-    IPipelineExecutionPlanCache? executionPlanCache = null,
     IRuntimePipelineBinder? runtimePipelineBinder = null) : IPipelineRunner
 {
     private readonly IPipelineExecutionOrchestrator _executionOrchestrator = new PipelineExecutionOrchestrator(
@@ -48,7 +46,6 @@ public sealed class PipelineRunner(
         persistenceService,
         observabilitySurface,
         lineage,
-        executionPlanCache ?? new InMemoryPipelineExecutionPlanCache(),
         runtimePipelineBinder ?? RuntimePipelineBinder.Instance);
 
     /// <inheritdoc />

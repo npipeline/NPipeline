@@ -1,7 +1,7 @@
-using System.Collections.Concurrent;
 using System.Data;
 using System.Data.Common;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Data.SqlClient;
 using NPipeline.Connectors.Mapping;
@@ -16,7 +16,8 @@ internal sealed class SqlServerDialect : SqlDialect
     /// <summary>Strings and binary up to this length share one parameter size, so their plans are reused.</summary>
     private const int SharedSize = 4000;
 
-    private static readonly ConcurrentDictionary<MemberInfo, SqlServerColumnAttribute?> Attributes = new();
+    // Weak, so a plugin's member doesn't keep its assembly loaded. Each value bound is a lookup, too often to read the attribute for.
+    private static readonly ConditionalWeakTable<MemberInfo, StrongBox<SqlServerColumnAttribute?>> Attributes = new();
 
     private SqlServerDialect()
     {
@@ -41,7 +42,7 @@ internal sealed class SqlServerDialect : SqlDialect
     {
         var sql = (SqlParameter)parameter;
 
-        if (column.Member is { } member && Attributes.GetOrAdd(member, static m => m.GetCustomAttribute<SqlServerColumnAttribute>(true)) is { DbTypeNullable: { } dbType } attribute)
+        if (column.Member is { } member && Attributes.GetValue(member, static m => new(m.GetCustomAttribute<SqlServerColumnAttribute>(true))).Value is { DbTypeNullable: { } dbType } attribute)
         {
             sql.SqlDbType = dbType;
 
@@ -121,15 +122,16 @@ internal sealed class SqlServerDialect : SqlDialect
 /// <summary>The record shapes SQL Server sources and sinks use, cached per naming policy.</summary>
 internal static class SqlServerShape
 {
-    private static readonly ConcurrentDictionary<ColumnNamingPolicy, RecordShapeOptions> Reads = new();
-    private static readonly ConcurrentDictionary<ColumnNamingPolicy, RecordShapeOptions> Writes = new();
+    // Weak, so a policy from a plugin doesn't keep its assembly loaded.
+    private static readonly ConditionalWeakTable<ColumnNamingPolicy, RecordShapeOptions> Reads = new();
+    private static readonly ConditionalWeakTable<ColumnNamingPolicy, RecordShapeOptions> Writes = new();
 
     // Static, so options built for the same policy are equal and share the binder's and planner's caches.
     private static readonly Func<MemberInfo, bool> IsIdentity = SqlServerDialect.IsIdentity;
 
-    public static RecordShapeOptions Read(ColumnNamingPolicy naming) => Reads.GetOrAdd(naming, static policy => new RecordShapeOptions { Naming = policy });
+    public static RecordShapeOptions Read(ColumnNamingPolicy naming) => Reads.GetValue(naming, static policy => new RecordShapeOptions { Naming = policy });
 
     /// <summary>Identity columns are read but never written.</summary>
     public static RecordShapeOptions Write(ColumnNamingPolicy naming) =>
-        Writes.GetOrAdd(naming, static policy => new RecordShapeOptions { Naming = policy, IsIgnored = IsIdentity });
+        Writes.GetValue(naming, static policy => new RecordShapeOptions { Naming = policy, IsIgnored = IsIdentity });
 }

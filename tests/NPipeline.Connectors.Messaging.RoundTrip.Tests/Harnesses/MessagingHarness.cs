@@ -51,6 +51,9 @@ public abstract class MessagingHarness : IAsyncDisposable
 
     public abstract string Name { get; }
 
+    /// <summary>The constructor arguments for another harness over the same broker.</summary>
+    public abstract object[] Connection { get; }
+
     /// <summary>How long a message received and not settled takes to be delivered again.</summary>
     public virtual TimeSpan RedeliveryDelay => TimeSpan.Zero;
 

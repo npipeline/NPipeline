@@ -230,8 +230,9 @@ public sealed class BranchingTerminalDrainTests
             _ = builder.Connect(aggregate, builder.AddSink<AggregateResultSink, int>("aggregate-sink"));
             _ = builder.Connect(source, builder.AddSink<FirstSink, int>("first"));
 
-            if (bounded)
-                _ = builder.WithBranchOptions("source", new BranchOptions(BranchBufferCapacity));
+            _ = builder.WithBranchOptions("source", new BranchOptions(bounded
+                ? BranchBufferCapacity
+                : null));
         }
     }
 
@@ -613,6 +614,7 @@ public sealed class BranchingTerminalDrainTests
             var source = builder.AddSource<GatedSource, int>("source");
             _ = builder.Connect(source, builder.AddSink<FirstSink, int>("first"));
             _ = builder.Connect(source, builder.AddSink<SecondSink, int>("second"));
+            _ = builder.WithBranchOptions("source", new BranchOptions(null));
         }
     }
 

@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Extensions.AI.Decisions.Jev;
 
@@ -8,6 +9,8 @@ namespace NPipeline.Extensions.AI.Decisions.Jev;
 public sealed class JevChoiceClassifier<TInput, TLabel> : IAIClassifier<TInput, TLabel>
     where TLabel : notnull
 {
+    private static readonly CollectibleAwareSerializerOptions StateOptions = new(JsonSerializerOptions.Default);
+
     private readonly FrozenDictionary<TLabel, JevChoiceDefinition<TLabel>> _choicesByLabel;
     private readonly FrozenDictionary<string, JevChoiceDefinition<TLabel>> _choicesByWireName;
     private readonly IJevClient _client;
@@ -46,7 +49,7 @@ public sealed class JevChoiceClassifier<TInput, TLabel> : IAIClassifier<TInput, 
         {
             null => null,
             JsonNode node => node,
-            _ => JsonSerializer.SerializeToNode(stateValue, stateValue.GetType()),
+            _ => JsonSerializer.SerializeToNode(stateValue, stateValue.GetType(), StateOptions.For(stateValue.GetType())),
         };
 
         var response = await _client.EvaluateAsync(state, _questions, _model, cancellationToken).ConfigureAwait(false);

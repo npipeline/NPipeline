@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using NPipeline.Attributes;
+using NPipeline.Execution.Caching;
 using NPipeline.Execution.CircuitBreaking;
 using NPipeline.Graph;
 using NPipeline.Lineage;
@@ -24,16 +25,19 @@ namespace NPipeline.Pipeline;
 public sealed class PipelineFactory : IPipelineFactory
 {
     /// <summary>
-    ///     Upper bound on cached graphs. A definition type count is finite and a lineage module is normally a
-    ///     singleton, so this is a backstop against a caller that churns modules, not an eviction policy: once the
-    ///     cache is full it simply stops growing and later definitions rebuild per run.
+    ///     Upper bound on cached graphs for one definition. A lineage module is normally a singleton, so this is a
+    ///     backstop against a caller that churns modules, not an eviction policy: once a definition has this many
+    ///     graphs, a run with yet another module rebuilds its graph.
     /// </summary>
-    private const int MaxCachedGraphs = 64;
+    private const int MaxCachedGraphsPerDefinition = 16;
 
     private static readonly ConcurrentDictionary<Type, bool> CacheableDefinitions = new();
-    private readonly ConcurrentDictionary<Type, CircuitBreakerRegistry> _circuitBreakers = new();
-    private readonly ConcurrentDictionary<GraphCacheKey, PipelineGraph> _graphCache = new();
-    private readonly ConcurrentDictionary<Type, bool> _uncacheableReported = new();
+
+    // Weakly keyed, because a host keeps one factory for its lifetime: a strong entry would keep the assembly of every
+    // plugin that ever ran a pipeline loaded. An entry lives exactly as long as its definition type.
+    private readonly ConditionalWeakTable<Type, CircuitBreakerRegistry> _circuitBreakers = new();
+    private readonly ConditionalWeakTable<Type, ConcurrentDictionary<ILineage, PipelineGraph>> _graphCache = new();
+    private readonly ConditionalWeakTable<Type, object> _uncacheableReported = new();
 
     /// <inheritdoc />
     public Pipeline Create<TDefinition>(PipelineContext context) where TDefinition : IPipelineDefinition, new()
@@ -54,7 +58,7 @@ public sealed class PipelineFactory : IPipelineFactory
     private Pipeline BuildPipeline(IPipelineDefinition definition, PipelineContext context)
     {
         var pipeline = BuildPipelineCore(definition, context);
-        pipeline.CircuitBreakers = _circuitBreakers.GetOrAdd(definition.GetType(), static _ => new CircuitBreakerRegistry());
+        pipeline.CircuitBreakers = _circuitBreakers.GetValue(definition.GetType(), static _ => new CircuitBreakerRegistry());
         return pipeline;
     }
 
@@ -69,16 +73,18 @@ public sealed class PipelineFactory : IPipelineFactory
             return BuildFresh(definition, context);
 
         // The graph carries lineage adapters built from the run's lineage module, so a graph built for one module
-        // must never be handed to a runner using another. Keying on the module keeps findings 3's bug class closed.
-        var key = new GraphCacheKey(definitionType, context.Lineage.Module);
+        // must never be handed to a runner using another. Modules are compared by reference: what matters is that the
+        // adapters came from that exact instance, which a module's own Equals cannot speak for.
+        var module = context.Lineage.Module;
+        var graphs = _graphCache.GetValue(definitionType, static _ => new ConcurrentDictionary<ILineage, PipelineGraph>(ReferenceEqualityComparer.Instance));
 
-        if (_graphCache.TryGetValue(key, out var cachedGraph))
+        if (graphs.TryGetValue(module, out var cachedGraph))
             return new Pipeline(cachedGraph);
 
         var pipeline = BuildFresh(definition, context);
 
-        if (IsReusable(definitionType, pipeline) && _graphCache.Count < MaxCachedGraphs)
-            _ = _graphCache.TryAdd(key, pipeline.Graph);
+        if (IsReusable(definitionType, pipeline) && graphs.Count < MaxCachedGraphsPerDefinition)
+            _ = graphs.TryAdd(module, pipeline.Graph);
 
         return pipeline;
     }
@@ -129,8 +135,10 @@ public sealed class PipelineFactory : IPipelineFactory
         if (context.NodeEnvironment.PreconfiguredNodeInstances.Count > 0)
             return false;
 
-        return CacheableDefinitions.GetOrAdd(
+        return CollectibleAwareCache.GetOrAdd(
+            CacheableDefinitions,
             definitionType,
+            definitionType.IsCollectible,
             static t => Attribute.IsDefined(t, typeof(CacheableGraphAttribute), false));
     }
 
@@ -139,15 +147,14 @@ public sealed class PipelineFactory : IPipelineFactory
     /// </summary>
     /// <remarks>
     ///     Preconfigured node instances and builder disposables are both owned by the run that built them and are
-    ///     disposed when it ends, so a graph carrying either would hand the next run disposed objects. This is the
-    ///     defect finding 1 fixed for the plan cache, and the same guard belongs here.
+    ///     disposed when it ends, so a graph carrying either would hand the next run disposed objects.
     /// </remarks>
     private bool IsReusable(Type definitionType, Pipeline pipeline)
     {
         if (pipeline.Graph.PreconfiguredNodeInstances.Count == 0 && pipeline.BuilderDisposables.Count == 0)
             return true;
 
-        if (_uncacheableReported.TryAdd(definitionType, true))
+        if (_uncacheableReported.TryAdd(definitionType, definitionType))
         {
             Trace.TraceWarning(
                 $"[NPipeline] Pipeline definition '{definitionType.FullName}' is marked [CacheableGraph] but registers node instances at " +
@@ -156,24 +163,5 @@ public sealed class PipelineFactory : IPipelineFactory
         }
 
         return false;
-    }
-
-    /// <summary>
-    ///     Identifies a cached graph by the definition that produced it and the lineage module it was built against.
-    /// </summary>
-    /// <remarks>
-    ///     The module is compared by reference. What matters is that the graph's lineage adapters came from that exact
-    ///     instance, which is not something a module's own <c>Equals</c> can speak for.
-    /// </remarks>
-    private readonly struct GraphCacheKey(Type definitionType, ILineage lineageModule) : IEquatable<GraphCacheKey>
-    {
-        private readonly Type _definitionType = definitionType;
-        private readonly ILineage _lineageModule = lineageModule;
-
-        public bool Equals(GraphCacheKey other) => _definitionType == other._definitionType && ReferenceEquals(_lineageModule, other._lineageModule);
-
-        public override bool Equals(object? obj) => obj is GraphCacheKey other && Equals(other);
-
-        public override int GetHashCode() => HashCode.Combine(_definitionType, RuntimeHelpers.GetHashCode(_lineageModule));
     }
 }

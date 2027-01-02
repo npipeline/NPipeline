@@ -84,8 +84,9 @@ public sealed class DropNewestParallelStrategy : ParallelExecutionStrategyBase
         var metricsInterval = parallelOptions?.EffectiveMetricsInterval ?? TimeSpan.FromSeconds(1);
         var observer = context.Observability.GuardedObserver;
 
-        // Custom bounded queue with drop-newest policy
-        var fullMode = BoundedChannelFullMode.DropWrite;
+        // Custom bounded queue with drop-newest policy. Not DropWrite: with it TryWrite returns true for an item it
+        // discards, so the drop could not be reported.
+        var fullMode = BoundedChannelFullMode.Wait;
 
         var queue = Channel.CreateBounded<IndexedWorkItem<TIn>>(new BoundedChannelOptions(boundedCapacity)
         {
@@ -182,6 +183,8 @@ public sealed class DropNewestParallelStrategy : ParallelExecutionStrategyBase
         }, CancellationToken.None);
 
         // Worker tasks: drain queue until completion and empty.
+        var workTimer = ParallelWorkTimer.Create(observabilityScope);
+
         var (outChannel, workers) = CreateWorkerTasks(
             reader,
             node,
@@ -190,6 +193,7 @@ public sealed class DropNewestParallelStrategy : ParallelExecutionStrategyBase
             metrics,
             effectiveDop,
             checkpoint,
+            workTimer,
             faultCts.Token,
             RecordFault);
 
@@ -201,6 +205,6 @@ public sealed class DropNewestParallelStrategy : ParallelExecutionStrategyBase
 
         return Task.FromResult<IDataStream<TOut>>(
             new DataStream<TOut>(CreateOutputEnumerable(outChannel, nodeId, context, metrics, currentActivity, observabilityScope, checkpoint,
-                cachedContext.LineageOutcomeWriter, cancellationToken)));
+                workTimer, cachedContext.LineageOutcomeWriter, cancellationToken)));
     }
 }

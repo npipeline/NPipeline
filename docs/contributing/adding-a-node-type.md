@@ -20,6 +20,8 @@ This guide walks through adding a new node to the NPipeline framework - from int
 
 For specialized patterns, NPipeline also provides `IAggregateNode`, `IJoinNode`, and base classes like `LookupNode<TIn, TKey, TValue, TOut>` and `KeyedJoinNode<TKey, TIn1, TIn2, TOut>`.
 
+Prefer the base classes for joins and aggregates. NPipeline can't tell how a direct implementation of `ICustomMergeNode<TIn>`, `IJoinNode`, or `IAggregateNode` reads its input, so it leaves the buffers of every fan-out node upstream of one unbounded. See [Buffering and backpressure](../guides/branching-and-merging.md#buffering-and-backpressure).
+
 ## 2. Extend the Base Class
 
 Always extend the base class rather than implementing the interface directly. Base classes provide `INodeTypeMetadata` and the type metadata the executor needs.

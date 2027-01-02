@@ -30,6 +30,7 @@
         <ProjectReference Include="..\..\src\NPipeline.Extensions.AI.Decisions.Jev\NPipeline.Extensions.AI.Decisions.Jev.csproj"/>
         <ProjectReference Include="..\..\src\NPipeline.Extensions.Testing\NPipeline.Extensions.Testing.csproj"/>
         <ProjectReference Include="..\..\src\NPipeline\NPipeline.csproj"/>
+        <ProjectReference Include="..\NPipeline.Tests.Common\NPipeline.Tests.Common.csproj"/>
     </ItemGroup>
 
 </Project>

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
@@ -10,7 +11,7 @@ namespace NPipeline.Execution.Strategies;
 /// <summary>
 ///     An execution strategy that flattens a stream of batches into a stream of individual items.
 /// </summary>
-public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExecutionStrategy
+public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExecutionStrategy, IReadsInputLazily
 {
     /// <inheritdoc />
     public Task<IDataStream<TOut>> ExecuteAsync<TIn, TOut>(
@@ -33,7 +34,7 @@ public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExe
                 $"The input for {nameof(UnbatchingExecutionStrategy)} must be an IAsyncEnumerable of IEnumerable<{typeof(TOut).Name}>.");
         }
 
-        var flattenedSource = FlattenWithObservabilityAsync(batchedSource, observabilityScope, cancellationToken);
+        var flattenedSource = FlattenWithObservabilityAsync(batchedSource, observabilityScope, Stopwatch.GetTimestamp(), cancellationToken);
 
         var outputPipe = new DataStream<TOut>(flattenedSource, input.StreamName);
 
@@ -64,7 +65,7 @@ public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExe
                 $"The input for {nameof(UnbatchingExecutionStrategy)} must be an IAsyncEnumerable of IEnumerable<{typeof(TOut).Name}>.");
         }
 
-        var flattenedSource = FlattenWithObservabilityAsync(batchedSource, observabilityScope, cancellationToken);
+        var flattenedSource = FlattenWithObservabilityAsync(batchedSource, observabilityScope, Stopwatch.GetTimestamp(), cancellationToken);
 
         var outputPipe = new DataStream<TOut>(flattenedSource, input.StreamName);
 
@@ -78,9 +79,13 @@ public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExe
     private static async IAsyncEnumerable<T> FlattenWithObservabilityAsync<T>(
         IAsyncEnumerable<IEnumerable<T>> batchedSource,
         IAutoObservabilityScope observabilityScope,
+        long readySince,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var scope = observabilityScope;
+
+        var outputBlock = new OutputBlockTimer(scope, readySince);
+        outputBlock.Stop();
 
 #pragma warning disable CA2007
 
@@ -135,7 +140,9 @@ public sealed class UnbatchingExecutionStrategy : IExecutionStrategy, IStreamExe
 
                 // Track item emitted (each item in the batch)
                 scope.IncrementEmitted();
+                outputBlock.Start();
                 yield return item;
+                outputBlock.Stop();
             }
         }
     }

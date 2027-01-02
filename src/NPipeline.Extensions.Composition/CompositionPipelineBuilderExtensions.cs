@@ -1,3 +1,4 @@
+using NPipeline.Attributes;
 using NPipeline.Execution;
 using NPipeline.Graph;
 using NPipeline.Lineage;
@@ -19,7 +20,10 @@ public static class CompositionPipelineBuilderExtensions
     /// <param name="builder">The pipeline builder.</param>
     /// <param name="name">Optional node name.</param>
     /// <param name="contextConfiguration">Optional context configuration.</param>
-    /// <param name="serviceProvider">Optional service provider for resolving DI-managed child definitions.</param>
+    /// <param name="serviceProvider">
+    ///     Optional service provider for resolving DI-managed child definitions. A pipeline that supplies one cannot have
+    ///     its graph reused by <see cref="CacheableGraphAttribute" />, because the provider can belong to a single run.
+    /// </param>
     /// <param name="fallbackToParameterlessWhenServiceMissing">
     ///     If true and <paramref name="serviceProvider" /> cannot resolve <typeparamref name="TDefinition" />,
     ///     attempts to create the definition using a parameterless constructor.
@@ -47,16 +51,19 @@ public static class CompositionPipelineBuilderExtensions
         // Resolve runner from DI when available; otherwise build one that shares this builder's lineage module.
         var runner = ResolveRunner(serviceProvider, builder.Lineage);
 
-        // Configure the node with resolved pipeline runner and context configuration
-        var node = new CompositeTransformNode<TIn, TOut, TDefinition>(
+        // A service provider can be a scope that ends with the run that supplied it, so its composite is an instance that
+        // belongs to that run. Without one nothing here is per run, and each run creates its own node from the graph.
+        _ = serviceProvider is null
+            ? builder.SetNodeInstanceFactory(handle.Id, CreateNode)
+            : builder.AddPreconfiguredNodeInstance(handle.Id, CreateNode());
+
+        return handle;
+
+        CompositeTransformNode<TIn, TOut, TDefinition> CreateNode() => new(
             runner,
             contextConfiguration ?? CompositeContextConfiguration.Default,
             serviceProvider,
             fallbackToParameterlessWhenServiceMissing);
-
-        builder.AddPreconfiguredNodeInstance(handle.Id, node);
-
-        return handle;
     }
 
     /// <summary>
@@ -68,7 +75,10 @@ public static class CompositionPipelineBuilderExtensions
     /// <param name="builder">The pipeline builder.</param>
     /// <param name="configureContext">Action to configure the sub-pipeline context.</param>
     /// <param name="name">Optional node name.</param>
-    /// <param name="serviceProvider">Optional service provider for resolving DI-managed child definitions.</param>
+    /// <param name="serviceProvider">
+    ///     Optional service provider for resolving DI-managed child definitions. A pipeline that supplies one cannot have
+    ///     its graph reused by <see cref="CacheableGraphAttribute" />, because the provider can belong to a single run.
+    /// </param>
     /// <param name="fallbackToParameterlessWhenServiceMissing">
     ///     If true and <paramref name="serviceProvider" /> cannot resolve <typeparamref name="TDefinition" />,
     ///     attempts to create the definition using a parameterless constructor.

@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using NPipeline.Execution;
+using NPipeline.Execution.Caching;
 using NPipeline.Graph;
 using NPipeline.Nodes;
 
@@ -42,7 +43,8 @@ internal sealed class DiContainerNodeFactory(IServiceProvider serviceProvider) :
 
         // If the node is not registered as a service, fall back to creating a new instance,
         // allowing the container to resolve its dependencies using compiled expression trees.
-        var constructor = _constructorCache.GetOrAdd(nodeDefinition.NodeType, BuildConstructor);
+        var nodeType = nodeDefinition.NodeType;
+        var constructor = CollectibleAwareCache.GetOrAdd(_constructorCache, nodeType, nodeType.IsCollectible, BuildConstructor);
         node = constructor(serviceProvider);
 
         if (node is null)

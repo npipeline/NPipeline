@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
 using NPipeline.Connectors.Errors;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Connectors.Mapping;
 
@@ -70,7 +71,10 @@ public static class RecordBinder
         options ??= RecordBindingOptions.Default;
 
         var key = new BindingKey(typeof(T), typeof(TReader), options, string.Join('\u001F', columns));
-        return (Func<TReader, T>)Cache.GetOrAdd(key, static (_, state) => Compile<T, TReader>(state.Columns, state.Options), (Columns: columns, Options: options));
+        var collectible = typeof(T).IsCollectible || typeof(TReader).IsCollectible || options.Shape.IsCollectible;
+
+        return (Func<TReader, T>)CollectibleAwareCache.GetOrAdd(
+            Cache, key, collectible, static (_, state) => Compile<T, TReader>(state.Columns, state.Options), (Columns: columns, Options: options));
     }
 
     private static Func<TReader, T> Compile<T, TReader>(IReadOnlyList<string> columns, RecordBindingOptions options)
@@ -83,7 +87,7 @@ public static class RecordBinder
         if (shape.IsScalar)
         {
             var column = columns.Count > 0 ? columns[0] : "value";
-            var scalar = Guard(Expression.Call(reader, getValue.MakeGenericMethod(typeof(T)), Expression.Constant(0)), typeof(T), [(typeof(T).Name, column)], null);
+            var scalar = Guard(FieldAccess.Read(reader, getValue, typeof(T), 0), typeof(T), [(typeof(T).Name, column)], null);
             return Expression.Lambda<Func<TReader, T>>(scalar, reader).Compile();
         }
 
@@ -108,7 +112,7 @@ public static class RecordBinder
         {
             // The column as the file spells it, which may differ in case from the member's column name.
             described.Add((member.Name, columns[ordinal]));
-            var read = Expression.Call(reader, getValue.MakeGenericMethod(member.Type), Expression.Constant(ordinal));
+            var read = FieldAccess.Read(reader, getValue, member.Type, ordinal);
             return Expression.Block(Expression.Assign(field, Expression.Constant(described.Count - 1)), read);
         }
 

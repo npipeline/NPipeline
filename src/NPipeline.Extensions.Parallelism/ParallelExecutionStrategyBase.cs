@@ -133,13 +133,14 @@ public abstract class ParallelExecutionStrategyBase(int? maxDegreeOfParallelism 
     ///     Where to report items that produce no output (skipped or dead-lettered), when the node is restartable;
     ///     otherwise <see langword="null" />. Item sequence numbers are indexes in the node's input.
     /// </param>
+    /// <param name="workTimer">Measures the workers' busy time, or <see langword="null" /> when nothing observes the node.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="onFault">
     ///     Called with a worker's failure before the worker's task faults, so the caller can stop the feeder and the
     ///     other workers instead of waiting for the input to drain.
     /// </param>
     /// <returns>A tuple containing the output channel and the list of worker tasks.</returns>
-    protected static (Channel<IndexedResult<TOut>> OutChannel, List<Task> Workers) CreateWorkerTasks<TIn, TOut>(
+    private protected static (Channel<IndexedResult<TOut>> OutChannel, List<Task> Workers) CreateWorkerTasks<TIn, TOut>(
         ChannelReader<IndexedWorkItem<TIn>> reader,
         ITransformNode<TIn, TOut> node,
         PipelineContext context,
@@ -147,6 +148,7 @@ public abstract class ParallelExecutionStrategyBase(int? maxDegreeOfParallelism 
         ParallelExecutionMetrics metrics,
         int effectiveDop,
         RestartCheckpoint? checkpoint,
+        ParallelWorkTimer? workTimer,
         CancellationToken cancellationToken,
         Action<Exception>? onFault = null)
     {
@@ -160,17 +162,32 @@ public abstract class ParallelExecutionStrategyBase(int? maxDegreeOfParallelism 
             {
                 try
                 {
-                    await foreach (var next in reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+                    while (await reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
                     {
-                        var result = await ExecuteItemAsync(next, node, context, cachedContext, onRetry).ConfigureAwait(false);
+                        workTimer?.Begin();
 
-                        if (result.Produced)
+                        try
                         {
-                            _ = metrics.IncrementProcessed();
-                            await outChannel.Writer.WriteAsync(new IndexedResult<TOut>(next.Sequence, result.Output!), cancellationToken).ConfigureAwait(false);
+                            while (reader.TryRead(out var next))
+                            {
+                                var result = await ExecuteItemAsync(next, node, context, cachedContext, onRetry).ConfigureAwait(false);
+                                workTimer?.ItemDone();
+
+                                if (result.Produced)
+                                {
+                                    _ = metrics.IncrementProcessed();
+
+                                    await outChannel.Writer.WriteAsync(new IndexedResult<TOut>(next.Sequence, result.Output!), cancellationToken)
+                                        .ConfigureAwait(false);
+                                }
+                                else
+                                    checkpoint?.Complete(next.Sequence);
+                            }
                         }
-                        else
-                            checkpoint?.Complete(next.Sequence);
+                        finally
+                        {
+                            workTimer?.End();
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -195,31 +212,7 @@ public abstract class ParallelExecutionStrategyBase(int? maxDegreeOfParallelism 
     /// <param name="currentActivity">The current tracing activity.</param>
     /// <param name="observabilityScope">Observability scope handle for recording item counts and scope disposal.</param>
     /// <param name="checkpoint">Where to report delivered outputs when the node is restartable; otherwise <see langword="null" />.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>An async enumerable of output items.</returns>
-    protected static IAsyncEnumerable<TOut> CreateOutputEnumerable<TOut>(
-        Channel<IndexedResult<TOut>> outChannel,
-        string nodeId,
-        PipelineContext context,
-        ParallelExecutionMetrics metrics,
-        IPipelineActivity? currentActivity,
-        IAutoObservabilityScope observabilityScope,
-        RestartCheckpoint? checkpoint,
-        CancellationToken cancellationToken) =>
-        CreateOutputEnumerable(outChannel, nodeId, context, metrics, currentActivity, observabilityScope, checkpoint, default,
-            cancellationToken);
-
-    /// <summary>
-    ///     Creates an async enumerable that reads from the output channel and emits metrics on completion.
-    /// </summary>
-    /// <typeparam name="TOut">The type of output data.</typeparam>
-    /// <param name="outChannel">The output channel to read from.</param>
-    /// <param name="nodeId">The node identifier for metrics tagging.</param>
-    /// <param name="context">The pipeline execution context.</param>
-    /// <param name="metrics">The metrics tracker.</param>
-    /// <param name="currentActivity">The current tracing activity.</param>
-    /// <param name="observabilityScope">Observability scope handle for recording item counts and scope disposal.</param>
-    /// <param name="checkpoint">Where to report delivered outputs when the node is restartable; otherwise <see langword="null" />.</param>
+    /// <param name="workTimer">Measures the workers' busy time, or <see langword="null" /> when nothing observes the node.</param>
     /// <param name="lineage">
     ///     The node's lineage state, to report which input item each output came from. Item sequence numbers must
     ///     be indexes in the node's input.
@@ -234,6 +227,7 @@ public abstract class ParallelExecutionStrategyBase(int? maxDegreeOfParallelism 
         IPipelineActivity? currentActivity,
         IAutoObservabilityScope observabilityScope,
         RestartCheckpoint? checkpoint,
+        ParallelWorkTimer? workTimer,
         LineageNodeOutcomeWriter lineage,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -253,6 +247,9 @@ public abstract class ParallelExecutionStrategyBase(int? maxDegreeOfParallelism 
         }
         finally
         {
+            // Workers may still be busy if the consumer left early, and the scope is about to be released.
+            workTimer?.Report();
+
             // Tag drop and queue metrics on the current activity for observability
             currentActivity?.SetTag("parallel.dropped.newest", metrics.DroppedNewest);
             currentActivity?.SetTag("parallel.dropped.oldest", metrics.DroppedOldest);

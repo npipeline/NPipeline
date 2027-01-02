@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
+using NPipeline.Execution.Caching;
 
 namespace NPipeline.Nodes.Internal;
 
@@ -144,7 +145,7 @@ internal sealed class SelfJoinNode<TKey, TItem, TOut> : KeyedJoinNode<TKey, Left
     {
         try
         {
-            return _projectionCache.GetOrAdd(sourceType, CreateProjection);
+            return CollectibleAwareCache.GetOrAdd(_projectionCache, sourceType, sourceType.IsCollectible, CreateProjection);
         }
         catch (NotSupportedException)
         {

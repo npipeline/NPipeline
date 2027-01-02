@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using NPipeline.Execution.Caching;
 using NPipeline.Graph;
 using NPipeline.Graph.PipelineDelegates;
 using NPipeline.Nodes;
@@ -42,7 +43,7 @@ public sealed class DefaultNodeRegistrationPlanner : INodeRegistrationPlanner
     public CustomMergeDelegate BuildCustomMergeDelegate(Type nodeType)
     {
         ArgumentNullException.ThrowIfNull(nodeType);
-        return CustomMergeDelegateCache.GetOrAdd(nodeType, static t => BuildCustomMergeDelegateCore(t));
+        return CollectibleAwareCache.GetOrAdd(CustomMergeDelegateCache, nodeType, nodeType.IsCollectible, static t => BuildCustomMergeDelegateCore(t));
     }
 
     private static void PrecompileJoinKeySelectors(Type nodeType)

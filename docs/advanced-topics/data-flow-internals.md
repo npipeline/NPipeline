@@ -82,8 +82,10 @@ When a node fans out to several downstream nodes, the runtime wraps its output i
 A single pump reads the upstream once and writes each item to one channel per outgoing edge, so every downstream node
 reads its own copy.
 
-- **Buffering:** each edge's channel is unbounded by default. `BranchOptions.PerSubscriberBufferCapacity` bounds it,
-  which makes the pump wait for the slowest reader.
+- **Buffering:** each edge's channel holds up to `BranchOptions.DefaultPerSubscriberBufferCapacity` (1,024) items by
+  default, and the pump waits for the slowest reader. The channels stay unbounded if a node downstream might leave one
+  edge unread while it waits for another, because a bound could then hang the run. See
+  [Buffering and backpressure](../guides/branching-and-merging.md#buffering-and-backpressure).
 - **Unread edges:** the runtime releases an edge once every terminal below the node consuming it has finished,
   including node retries. The pump then stops feeding that edge and discards what it holds, so a sink that stops early
   or never reads its input can't stall its siblings.

@@ -8,9 +8,9 @@ order: 5
 
 > **Prerequisites:** [Defining Pipelines](../guides/defining-pipelines.md)
 
-[Execution plan caching](execution-plan-caching.md) removes the cost of compiling node delegates, but the graph those plans describe is still rebuilt on every `RunAsync`. Building a graph runs your `Define` method, copies the nodes and edges into immutable arrays, constructs two frozen dictionaries, builds a child graph for every composite node, and runs the full validation rule set.
+The delegates that execute a node are compiled once per process, but the graph that describes the nodes is rebuilt on every `RunAsync`. Building a graph runs your `Define` method, copies the nodes and edges into immutable arrays, constructs two frozen dictionaries, builds a child graph for every composite node, and runs the full validation rule set.
 
-For a long-running pipeline that cost is irrelevant. For a service that runs a short pipeline per request, it is most of the work. Marking the definition with `[CacheableGraph]` moves all of it to the first run:
+For a long-running pipeline that cost is irrelevant. For a service that runs a short pipeline per request, or for the sub-pipeline of a [composite node](../extensions/composition.md#mark-sub-pipelines-as-cacheable), which runs once per item, it is most of the work. Marking the definition with `[CacheableGraph]` moves all of it to the first run:
 
 ```csharp
 using NPipeline.Attributes;
@@ -67,6 +67,8 @@ Two shapes are refused and fall back to a normal rebuild, because reusing them w
 - **The definition registers a node instance.** Every builder overload that takes a node instance rather than a node type does this, including `AddTap(sink)` and the lookup and grouping helpers. This case is reported once per definition type through `Trace`, because the attribute is not buying what it claims to.
 - **The run's context supplies preconfigured node instances.** This is the shape tests use to inject fakes, and it makes the graph specific to that run.
 
+A composite node doesn't prevent caching, unless you pass a `serviceProvider` to `AddComposite`. The provider can be a scope that ends with the run, so the composite is then registered as an instance.
+
 A graph is also never shared between two runners using different lineage modules, since lineage adapters are built from the module that will handle them at runtime.
 
 ## What Is Not Shared
@@ -89,5 +91,5 @@ The cached build is flat regardless of graph size, so the larger the graph the m
 
 ## Next Steps
 
-- [Execution Plan Caching](execution-plan-caching.md) - reuse compiled node delegates across runs
+- [Composition](../extensions/composition.md) - run a pipeline for each item of another
 - [Performance Best Practices](best-practices.md) - broader optimization guidance

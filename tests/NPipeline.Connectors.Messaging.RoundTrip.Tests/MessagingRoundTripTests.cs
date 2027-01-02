@@ -3,6 +3,7 @@ using NPipeline.Connectors.Messaging;
 using NPipeline.Connectors.Messaging.RoundTrip.Tests.Harnesses;
 using NPipeline.Configuration;
 using NPipeline.Pipeline;
+using NPipeline.Tests.Common;
 
 namespace NPipeline.Connectors.Messaging.RoundTrip.Tests;
 
@@ -193,6 +194,15 @@ public abstract class MessagingRoundTripTests(MessagingHarness harness) : IAsync
             .TakeAsync(1, Quiet, m => m.AcknowledgeAsync());
 
         again.Should().BeEmpty("the dead-lettered message was settled");
+    }
+
+    [Fact]
+    public virtual async Task A_plugin_assembly_unloads_after_a_round_trip()
+    {
+        var unloaded = await CollectiblePlugin.UnloadsAfterAsync(
+            typeof(PluginRoundTrip), nameof(PluginRoundTrip.RunAsync), Harness.GetType().FullName, Harness.Connection);
+
+        unloaded.Should().BeTrue();
     }
 
     private async Task WriteAsync(string destination, IReadOnlyList<Order> orders)

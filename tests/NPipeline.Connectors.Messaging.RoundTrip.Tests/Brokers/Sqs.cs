@@ -18,6 +18,8 @@ public sealed class SqsHarness(string serviceUrl) : MessagingHarness
 
     public override string Name => "SQS";
 
+    public override object[] Connection => [serviceUrl];
+
     public override TimeSpan RedeliveryDelay => TimeSpan.FromSeconds(VisibilityTimeoutSeconds + 1);
 
     public override async ValueTask DisposeAsync()

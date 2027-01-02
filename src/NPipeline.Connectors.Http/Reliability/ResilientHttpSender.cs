@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Threading.RateLimiting;
 using NPipeline.Connectors.Http.Metrics;
+using NPipeline.Execution.Caching;
 using NResilience;
 
 namespace NPipeline.Connectors.Http.Reliability;
@@ -21,6 +22,7 @@ internal sealed class ResilientHttpSender : IDisposable
     private static readonly ActivitySource ActivitySource = new("NPipeline.Connectors.Http");
 
     private readonly HttpMessageInvoker _invoker;
+    private readonly Action<CallEvent> _listener;
 
     public ResilientHttpSender(
         HttpClient client,
@@ -33,6 +35,7 @@ internal sealed class ResilientHttpSender : IDisposable
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(policy);
+        _listener = listener;
 
         // HttpContent wraps a failure while reading the body in an HttpRequestException, which the HTTP classifier
         // retries. A body over MaxResponseBytes will be just as large next time, so it is never retried.
@@ -47,7 +50,7 @@ internal sealed class ResilientHttpSender : IDisposable
 
         var options = new HttpResilienceOptions { BufferResponses = bufferResponses };
         var transport = new ClientTransport(client, metrics, rateLimiter, maxResponseBytes);
-        var handler = new HttpResilienceHandler(transport, limited.WithListener(listener), options);
+        var handler = new HttpResilienceHandler(transport, limited.WithListener(WeakCallback.Create(_listener)), options);
         _invoker = new HttpMessageInvoker(handler, true);
     }
 

@@ -1,13 +1,13 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using NPipeline.Configuration;
 using NPipeline.DataFlow;
 using NPipeline.DataFlow.DataStreams;
+using NPipeline.Execution.Caching;
 using NPipeline.Graph;
 using NPipeline.Graph.PipelineDelegates;
 using NPipeline.Pipeline;
@@ -115,7 +115,7 @@ public sealed class LineageService : ILineage
     public IDataStream WrapSourceStream(IDataStream sourcePipe, string nodeId, Guid pipelineId, string? pipelineName, LineageOptions? options)
     {
         var dataType = sourcePipe.GetDataType();
-        var del = WrapSourceDelegates.GetOrAdd(dataType, static t => BuildWrapSourceDelegate(t));
+        var del = CollectibleAwareCache.GetOrAdd(WrapSourceDelegates, dataType, dataType.IsCollectible, static t => BuildWrapSourceDelegate(t));
         return del(sourcePipe, nodeId, pipelineId, pipelineName, options);
     }
 
@@ -157,7 +157,7 @@ public sealed class LineageService : ILineage
 
         if (output is IForwardOnlyDataStream)
         {
-            var wrapDel = WrapJoinOutputsDelegates.GetOrAdd(outType, static t => BuildWrapJoinOutputsDelegate(t));
+            var wrapDel = CollectibleAwareCache.GetOrAdd(WrapJoinOutputsDelegates, outType, outType.IsCollectible, static t => BuildWrapJoinOutputsDelegate(t));
 
             var rawAsync = output.ToAsyncEnumerable(ct);
 
@@ -172,10 +172,10 @@ public sealed class LineageService : ILineage
 
         var enumerableData = ExtractDataFromPipe(output);
 
-        var toAsyncDel = EnumerableToAsyncDelegates.GetOrAdd(outType, static t => BuildEnumerableToAsyncDelegate(t));
+        var toAsyncDel = CollectibleAwareCache.GetOrAdd(EnumerableToAsyncDelegates, outType, outType.IsCollectible, static t => BuildEnumerableToAsyncDelegate(t));
         var asyncEnumerable = toAsyncDel(enumerableData);
 
-        var wrapDelegate = WrapJoinOutputsDelegates.GetOrAdd(outType, static t => BuildWrapJoinOutputsDelegate(t));
+        var wrapDelegate = CollectibleAwareCache.GetOrAdd(WrapJoinOutputsDelegates, outType, outType.IsCollectible, static t => BuildWrapJoinOutputsDelegate(t));
         var wrappedAsync = wrapDelegate(asyncEnumerable, currentNodeId, pipelineId, pipelineName, options, outcome, ct);
         var pipeType = typeof(DataStream<>).MakeGenericType(typeof(LineagePacket<>).MakeGenericType(outType));
         return (IDataStream)Activator.CreateInstance(pipeType, wrappedAsync, $"LineageWrapped_{currentNodeId}")!;
@@ -194,7 +194,7 @@ public sealed class LineageService : ILineage
         CancellationToken ct = default)
     {
         var outType = output.GetDataType();
-        var wrapDel = WrapNodeOutputsFromInputDelegates.GetOrAdd(outType, static t => BuildWrapNodeOutputFromInputDelegate(t));
+        var wrapDel = CollectibleAwareCache.GetOrAdd(WrapNodeOutputsFromInputDelegates, outType, outType.IsCollectible, static t => BuildWrapNodeOutputFromInputDelegate(t));
 
         var rawAsync = output.ToAsyncEnumerable(ct);
 
@@ -265,25 +265,17 @@ public sealed class LineageService : ILineage
             ? env.Data!
             : item;
 
-    private static Func<IDataStream, string, Guid, string?, LineageOptions?, IDataStream> BuildWrapSourceDelegate(Type dataType)
-    {
-        var method =
-            typeof(LineageService).GetMethod(nameof(WrapSourceStreamGeneric), BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(dataType);
+    private static TDelegate CreateGenericDelegate<TDelegate>(string methodName, Type dataType)
+        where TDelegate : Delegate =>
+        typeof(LineageService).GetMethod(methodName, BindingFlags.NonPublic | BindingFlags.Static)!
+            .MakeGenericMethod(dataType)
+            .CreateDelegate<TDelegate>();
 
-        var pipeParam = Expression.Parameter(typeof(IDataStream), "pipe");
-        var nodeIdParam = Expression.Parameter(typeof(string), "nodeId");
-        var pipelineIdParam = Expression.Parameter(typeof(Guid), "pipelineId");
-        var pipelineNameParam = Expression.Parameter(typeof(string), "pipelineName");
-        var optsParam = Expression.Parameter(typeof(LineageOptions), "options");
-        var castPipe = Expression.Convert(pipeParam, typeof(IDataStream<>).MakeGenericType(dataType));
-        var call = Expression.Call(method, castPipe, nodeIdParam, pipelineIdParam, pipelineNameParam, optsParam);
-        var castResult = Expression.Convert(call, typeof(IDataStream));
+    private static Func<IDataStream, string, Guid, string?, LineageOptions?, IDataStream> BuildWrapSourceDelegate(Type dataType) =>
+        CreateGenericDelegate<Func<IDataStream, string, Guid, string?, LineageOptions?, IDataStream>>(nameof(WrapUntypedSourceStream), dataType);
 
-        var lambda = Expression.Lambda<Func<IDataStream, string, Guid, string?, LineageOptions?, IDataStream>>(castResult, pipeParam, nodeIdParam,
-            pipelineIdParam, pipelineNameParam, optsParam);
-
-        return lambda.Compile();
-    }
+    private static IDataStream WrapUntypedSourceStream<T>(IDataStream sourcePipe, string nodeId, Guid pipelineId, string? pipelineName,
+        LineageOptions? options) => WrapSourceStreamGeneric((IDataStream<T>)sourcePipe, nodeId, pipelineId, pipelineName, options);
 
     private static DataStream<LineagePacket<T>> WrapSourceStreamGeneric<T>(IDataStream<T> sourcePipe, string nodeId, Guid pipelineId,
         string? pipelineName, LineageOptions? options)
@@ -308,56 +300,23 @@ public sealed class LineageService : ILineage
     private static bool ShouldCollect(Guid correlationId, LineageOptions? options) => LineageSampling.IsSampled(correlationId, options);
 
     private static Func<object, string, Guid, string?, LineageOptions?, LineageOutcomeReason, CancellationToken, object> BuildWrapJoinOutputsDelegate(
-        Type outType)
-    {
-        var method = typeof(LineageService).GetMethod(nameof(WrapJoinOutputsGeneric), BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(outType);
-        var outputParam = Expression.Parameter(typeof(object), "output");
-        var nodeParam = Expression.Parameter(typeof(string), "nodeId");
-        var pipelineIdParam = Expression.Parameter(typeof(Guid), "pipelineId");
-        var pipelineNameParam = Expression.Parameter(typeof(string), "pipelineName");
-        var optsParam = Expression.Parameter(typeof(LineageOptions), "options");
-        var outcomeParam = Expression.Parameter(typeof(LineageOutcomeReason), "outcome");
-        var ctParam = Expression.Parameter(typeof(CancellationToken), "ct");
-        var castOutput = Expression.Convert(outputParam, typeof(IAsyncEnumerable<>).MakeGenericType(outType));
-        var call = Expression.Call(method, castOutput, nodeParam, pipelineIdParam, pipelineNameParam, optsParam, outcomeParam, ctParam);
-        var castResult = Expression.Convert(call, typeof(object));
+        Type outType) =>
+        CreateGenericDelegate<Func<object, string, Guid, string?, LineageOptions?, LineageOutcomeReason, CancellationToken, object>>(
+            nameof(WrapUntypedJoinOutputs), outType);
 
-        var lambda = Expression.Lambda<Func<object, string, Guid, string?, LineageOptions?, LineageOutcomeReason, CancellationToken, object>>(castResult,
-            outputParam, nodeParam, pipelineIdParam, pipelineNameParam, optsParam, outcomeParam, ctParam);
-
-        return lambda.Compile();
-    }
+    private static object WrapUntypedJoinOutputs<T>(object output, string nodeId, Guid pipelineId, string? pipelineName, LineageOptions? options,
+        LineageOutcomeReason outcome, CancellationToken ct) =>
+        WrapJoinOutputsGeneric((IAsyncEnumerable<T>)output, nodeId, pipelineId, pipelineName, options, outcome, ct);
 
     private static Func<object, IAsyncEnumerable<object?>, string, Guid, string?, LineageOptions?, LineageOutcomeReason, Type?, CancellationToken, object>
-        BuildWrapNodeOutputFromInputDelegate(Type outType)
-    {
-        var method = typeof(LineageService)
-            .GetMethod(nameof(WrapNodeOutputsFromInputLineageGeneric), BindingFlags.NonPublic | BindingFlags.Static)!
-            .MakeGenericMethod(outType);
+        BuildWrapNodeOutputFromInputDelegate(Type outType) =>
+        CreateGenericDelegate<Func<object, IAsyncEnumerable<object?>, string, Guid, string?, LineageOptions?, LineageOutcomeReason, Type?,
+            CancellationToken, object>>(nameof(WrapUntypedNodeOutputsFromInputLineage), outType);
 
-        var outputParam = Expression.Parameter(typeof(object), "output");
-        var inputCtxParam = Expression.Parameter(typeof(IAsyncEnumerable<object?>), "inputContext");
-        var nodeParam = Expression.Parameter(typeof(string), "nodeId");
-        var pipelineIdParam = Expression.Parameter(typeof(Guid), "pipelineId");
-        var pipelineNameParam = Expression.Parameter(typeof(string), "pipelineName");
-        var optsParam = Expression.Parameter(typeof(LineageOptions), "options");
-        var outcomeParam = Expression.Parameter(typeof(LineageOutcomeReason), "outcome");
-        var mapperTypeParam = Expression.Parameter(typeof(Type), "mapperType");
-        var ctParam = Expression.Parameter(typeof(CancellationToken), "ct");
-
-        var castOutput = Expression.Convert(outputParam, typeof(IAsyncEnumerable<>).MakeGenericType(outType));
-
-        var call = Expression.Call(method, castOutput, inputCtxParam, nodeParam, pipelineIdParam, pipelineNameParam, optsParam, outcomeParam,
-            mapperTypeParam, ctParam);
-
-        var castResult = Expression.Convert(call, typeof(object));
-
-        var lambda = Expression.Lambda<Func<object, IAsyncEnumerable<object?>, string, Guid, string?, LineageOptions?, LineageOutcomeReason, Type?,
-            CancellationToken, object>>(castResult, outputParam, inputCtxParam, nodeParam, pipelineIdParam, pipelineNameParam, optsParam, outcomeParam,
-            mapperTypeParam, ctParam);
-
-        return lambda.Compile();
-    }
+    private static object WrapUntypedNodeOutputsFromInputLineage<T>(object output, IAsyncEnumerable<object?> inputLineageContext, string nodeId,
+        Guid pipelineId, string? pipelineName, LineageOptions? options, LineageOutcomeReason outcome, Type? mapperType, CancellationToken ct) =>
+        WrapNodeOutputsFromInputLineageGeneric((IAsyncEnumerable<T>)output, inputLineageContext, nodeId, pipelineId, pipelineName, options, outcome,
+            mapperType, ct);
 
     private static async IAsyncEnumerable<LineagePacket<TOut>> WrapNodeOutputsFromInputLineageGeneric<TOut>(
         IAsyncEnumerable<TOut> output,
@@ -812,7 +771,7 @@ public sealed class LineageService : ILineage
         if (mapperType is null || !typeof(ILineageMapper).IsAssignableFrom(mapperType))
             return null;
 
-        return MapperInstances.GetOrAdd(mapperType, static t => (ILineageMapper)Activator.CreateInstance(t)!);
+        return CollectibleAwareCache.GetOrAdd(MapperInstances, mapperType, mapperType.IsCollectible, static t => (ILineageMapper)Activator.CreateInstance(t)!);
     }
 
     private static async IAsyncEnumerable<LineagePacket<T>> WrapJoinOutputsGeneric<T>(
@@ -905,15 +864,10 @@ public sealed class LineageService : ILineage
         return list;
     }
 
-    private static Func<IEnumerable, object> BuildEnumerableToAsyncDelegate(Type t)
-    {
-        var method = typeof(LineageService).GetMethod(nameof(EnumerableToAsync), BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(t);
-        var srcParam = Expression.Parameter(typeof(IEnumerable), "src");
-        var call = Expression.Call(method, srcParam);
-        var castResult = Expression.Convert(call, typeof(object));
-        var lambda = Expression.Lambda<Func<IEnumerable, object>>(castResult, srcParam);
-        return lambda.Compile();
-    }
+    private static Func<IEnumerable, object> BuildEnumerableToAsyncDelegate(Type t) =>
+        CreateGenericDelegate<Func<IEnumerable, object>>(nameof(UntypedEnumerableToAsync), t);
+
+    private static object UntypedEnumerableToAsync<T>(IEnumerable source) => EnumerableToAsync<T>(source);
 
     private static async IAsyncEnumerable<T> EnumerableToAsync<T>(
         IEnumerable source,
